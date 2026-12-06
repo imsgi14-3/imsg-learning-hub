@@ -60,22 +60,10 @@ var OMR = (function() {
         return comps;
     }
 
-    function findCornerSquares(gimg) {
-        var W = gimg.width, H = gimg.height;
-        var cutoff = Math.min(otsu(gimg.data), 96);
-        var comps = components(gimg.data, W, H, cutoff);
-        var cand = [], maxArea = 0, i, c;
-        for (i = 0; i < comps.length; i++) {
-            c = comps[i];
-            var bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
-            if (c.area < 30 || c.area > W * H / 40) continue;
-            var fill = c.area / (bw * bh);
-            var asp = bw / bh;
-            if (fill < 0.72 || asp < 0.55 || asp > 1.8) continue;
-            cand.push(c);
-            if (c.area > maxArea) maxArea = c.area;
-        }
-        if (maxArea === 0) return null;
+    function pickCornerQuads(cand, W, H) {
+        if (!cand.length) return null;
+        var maxArea = 0, i, c;
+        for (i = 0; i < cand.length; i++) if (cand[i].area > maxArea) maxArea = cand[i].area;
         var minArea = maxArea * 0.25;
         var quads = [null, null, null, null];
         for (i = 0; i < cand.length; i++) {
@@ -86,6 +74,59 @@ var OMR = (function() {
         }
         if (!quads[0] || !quads[1] || !quads[2] || !quads[3]) return null;
         return [quads[0], quads[1], quads[3], quads[2]];
+    }
+
+    // Photocopies turn the printed solid corner squares into faint
+    // rings: pass 1 finds solid squares near the edges, pass 2 accepts
+    // hollow ones (fill 0.06-0.6) whose inner half is paper-white.
+    function hollowCenter(g, W, H, c) {
+        var bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
+        var x0 = Math.floor(c.x0 + bw * 0.25), x1 = Math.ceil(c.x1 - bw * 0.25);
+        var y0 = Math.floor(c.y0 + bh * 0.25), y1 = Math.ceil(c.y1 - bh * 0.25);
+        var light = 0, tot = 0, x, y;
+        for (y = y0; y <= y1; y++) {
+            if (y < 0 || y >= H) continue;
+            for (x = x0; x <= x1; x++) {
+                if (x < 0 || x >= W) continue;
+                tot++;
+                if (g[y * W + x] > 190) light++;
+            }
+        }
+        return tot > 0 && light / tot >= 0.85;
+    }
+
+    function findCornerSquares(gimg) {
+        var W = gimg.width, H = gimg.height;
+        var i, c, cand = [], comps, cutoff;
+        cutoff = Math.min(otsu(gimg.data), 96);
+        comps = components(gimg.data, W, H, cutoff);
+        for (i = 0; i < comps.length; i++) {
+            c = comps[i];
+            var bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
+            if (c.area < 30 || c.area > W * H / 40) continue;
+            var fill = c.area / (bw * bh);
+            if (fill < 0.72 || bw / bh < 0.55 || bw / bh > 1.8) continue;
+            if (Math.min(c.cx, W - c.cx) / W > 0.30) continue;
+            if (Math.min(c.cy, H - c.cy) / H > 0.30) continue;
+            cand.push(c);
+        }
+        var hit = pickCornerQuads(cand, W, H);
+        if (hit) return hit;
+        cand = [];
+        cutoff = Math.min(otsu(gimg.data), 150);
+        comps = components(gimg.data, W, H, cutoff);
+        for (i = 0; i < comps.length; i++) {
+            c = comps[i];
+            var rw = c.x1 - c.x0 + 1, rh = c.y1 - c.y0 + 1;
+            if (c.area < 30 || c.area > W * H / 40) continue;
+            var rfill = c.area / (rw * rh);
+            if (rfill < 0.06 || rfill > 0.6 || rw / rh < 0.55 || rw / rh > 1.8) continue;
+            if (Math.min(c.cx, W - c.cx) / W > 0.30) continue;
+            if (Math.min(c.cy, H - c.cy) / H > 0.30) continue;
+            if (!hollowCenter(gimg.data, W, H, c)) continue;
+            cand.push(c);
+        }
+        return pickCornerQuads(cand, W, H);
     }
 
     function gaussSolve(A, b) {
@@ -287,7 +328,7 @@ var OMR = (function() {
         if (!rect) rect = g0;
 
         var t = otsu(rect.data);
-        var cutoff = Math.min(t, 100);
+        var cutoff = Math.min(t, 130);
         var comps = components(rect.data, rect.width, rect.height, cutoff);
         var mark = [], i, c;
         for (i = 0; i < comps.length; i++) {
@@ -297,7 +338,7 @@ var OMR = (function() {
             if (c.area < 12) continue;
             mark.push(c);
         }
-        var cells = mergeCells(mark, 14);
+        var cells = mergeCells(mark, 24);
         // Header/question split. The header holds the school/title rows,
         // the legend (top-right), the version row (~0.135H), the
         // Time/Marks row and the handwritten Roll No. row (~0.19H-0.22H,
@@ -316,7 +357,7 @@ var OMR = (function() {
         // Question groups: band cells by row (rectification has already
         // removed tilt), then x-group each row. Number labels and
         // banner/instruction glyphs are dropped by the >=20px size filter.
-        var rowBands = bandsOf(qCells, 30);
+        var rowBands = bandsOf(qCells, 20);
         var groups = [], gi, k;
         for (i = 0; i < rowBands.length; i++) {
             var xGroups = groupByX(rowBands[i].cells, 60);

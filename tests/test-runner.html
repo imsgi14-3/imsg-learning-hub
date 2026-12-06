@@ -58,6 +58,7 @@
         <button class="btn btn-primary" onclick="runSingle('assignments')">Assignments</button>
         <button class="btn btn-primary" onclick="runSingle('examengine')">Exam Engine</button>
         <button class="btn btn-primary" onclick="runSingle('persistence')">Persistence</button>
+        <button class="btn btn-primary" onclick="runSingle('omrcheck')">OMR Check</button>
     </div>
 
     <div id="results">
@@ -76,7 +77,8 @@
     <script>var QUESTION_BANK_BASE = "../";</script>
     <script src="../similarity.js"></script>
     <script src="../examEngine.js"></script>
-    <script src="../omrScanner.js"></script>
+    <script src="../omrScanner.js?v=9"></script>
+    <script src="../omr-check.js?v=9"></script>
     <script src="../ui.js"></script>
     <script src="../quiz.js"></script>
     <script src="../recommendations.js"></script>
@@ -92,6 +94,7 @@
     <script src="assignment-tests.js"></script>
     <script src="exam-engine-tests.js"></script>
     <script src="omr-tests.js"></script>
+    <script src="omr-check-tests.js"></script>
     <script src="data-tests.js"></script>
     <script src="similarity-tests.js"></script>
     <script>
@@ -179,6 +182,7 @@
                     try { runExamEngineTests(); } catch(e) { TestRunner.suite("Exam Engine"); TestRunner.assert(false, "CRASHED: " + e.message); }
                     try { runSimilarityTests(); } catch(e) { TestRunner.suite("Similarity"); TestRunner.assert(false, "CRASHED: " + e.message); }
                     try { runOMRTests(); } catch(e) { TestRunner.suite("OMR"); TestRunner.assert(false, "CRASHED: " + e.message); }
+                    try { runOMRCheckTests(); } catch(e) { TestRunner.suite("OMR Check"); TestRunner.assert(false, "CRASHED: " + e.message); }
                     try { runPersistenceTests(); } catch(e) { TestRunner.suite("Persistence"); TestRunner.assert(false, "CRASHED: " + e.message); }
                 });
             } finally {
@@ -198,6 +202,7 @@
                 examengine: runExamEngineTests,
                 similarity: runSimilarityTests,
                 omr: runOMRTests,
+                omrcheck: runOMRCheckTests,
                 persistence: runPersistenceTests
             };
             var ambientAttempts = isolateAmbientAttempts();

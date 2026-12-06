@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IMSG I-14/3 - OMR Check</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+            padding-bottom: 40px;
+        }
+        .oc-banner {
+            background: linear-gradient(135deg, #1e3a8a, #2563eb);
+            color: #fff;
+            padding: 22px 24px 18px;
+        }
+        .oc-banner h1 { font-size: 1.35rem; letter-spacing: 0.5px; }
+        .oc-banner p { color: #dbeafe; font-size: 0.9rem; margin-top: 4px; }
+        .oc-banner .oc-local {
+            display: inline-block;
+            margin-top: 8px;
+            background: rgba(255, 255, 255, 0.15);
+            border-radius: 6px;
+            padding: 3px 10px;
+            font-size: 0.78rem;
+        }
+        main { max-width: 1180px; margin: 0 auto; padding: 20px 16px; }
+        section {
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 18px 20px;
+            margin-bottom: 18px;
+        }
+        section h2 {
+            font-size: 1.02rem;
+            color: #1e3a8a;
+            margin-bottom: 12px;
+        }
+        section h3 { font-size: 0.92rem; color: #334155; margin: 14px 0 8px; }
+        textarea {
+            width: 100%;
+            min-height: 96px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 10px;
+            font-family: Consolas, monospace;
+            font-size: 0.88rem;
+            resize: vertical;
+        }
+        textarea:focus, input:focus { outline: 2px solid #93c5fd; }
+        .oc-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            margin-top: 10px;
+        }
+        button {
+            font-family: inherit;
+            font-size: 0.88rem;
+            border: none;
+            border-radius: 8px;
+            padding: 9px 16px;
+            cursor: pointer;
+            background: #2563eb;
+            color: #fff;
+        }
+        button:hover { background: #1d4ed8; }
+        .oc-sec {
+            background: #fff;
+            color: #1e293b;
+            border: 1px solid #cbd5e1;
+        }
+        .oc-sec:hover { background: #f8fafc; }
+        .oc-marks label { font-size: 0.88rem; color: #334155; }
+        .oc-marks input {
+            width: 74px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 8px;
+            font-size: 0.9rem;
+        }
+        .oc-status { font-size: 0.85rem; }
+        .oc-status.ok { color: #047857; }
+        .oc-status.bad { color: #b91c1c; }
+        .oc-keychips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin-top: 12px;
+        }
+        .oc-kchip {
+            width: 26px;
+            height: 26px;
+            border-radius: 6px;
+            background: #ecfdf5;
+            border: 1px solid #a7f3d0;
+            color: #065f46;
+            font-size: 0.78rem;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .oc-kchip.empty { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+        .oc-filepick {
+            border: 2px dashed #93c5fd;
+            border-radius: 10px;
+            padding: 16px;
+            background: #f8fbff;
+            font-size: 0.9rem;
+            color: #334155;
+        }
+        .oc-filepick input { margin-right: 8px; }
+        .oc-empty { color: #64748b; font-size: 0.9rem; padding: 8px 0; }
+        .oc-card {
+            display: flex;
+            gap: 16px;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 14px;
+            margin-bottom: 14px;
+            background: #fff;
+            flex-wrap: wrap;
+        }
+        .oc-thumb { flex: 0 0 260px; }
+        .oc-thumb img {
+            width: 260px;
+            height: 350px;
+            object-fit: contain;
+            background: #f8fafc;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+            cursor: zoom-in;
+        }
+        .oc-zoomhint {
+            display: block;
+            margin-top: 4px;
+            color: #94a3b8;
+            font-size: 0.72rem;
+            text-align: center;
+        }
+        .oc-zoom {
+            position: fixed;
+            left: 0; top: 0; right: 0; bottom: 0;
+            background: rgba(15, 23, 42, 0.92);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            z-index: 60;
+            cursor: zoom-out;
+        }
+        .oc-zoom[hidden] { display: none; }
+        .oc-zoom img {
+            max-width: 94vw;
+            max-height: 90vh;
+            object-fit: contain;
+            background: #fff;
+            border-radius: 6px;
+        }
+        .oc-zoomclose {
+            position: absolute;
+            top: 10px;
+            right: 18px;
+            font-size: 2.2rem;
+            line-height: 1;
+            color: #fff;
+            background: transparent;
+            border: 0;
+            cursor: pointer;
+        }
+        .oc-noimg {
+            width: 260px;
+            height: 120px;
+            border: 1px dashed #cbd5e1;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            color: #94a3b8;
+            font-size: 0.78rem;
+            padding: 8px;
+        }
+        .oc-body { flex: 1 1 480px; min-width: 320px; }
+        .oc-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+        .oc-rolllab { font-size: 0.85rem; color: #475569; }
+        .oc-roll {
+            width: 70px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 7px;
+            font-size: 0.95rem;
+            margin-left: 4px;
+        }
+        .oc-file {
+            font-size: 0.8rem;
+            color: #64748b;
+            max-width: 260px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .oc-remove {
+            margin-left: auto;
+            background: #fff;
+            color: #b91c1c;
+            border: 1px solid #fecaca;
+            padding: 6px 12px;
+        }
+        .oc-remove:hover { background: #fef2f2; }
+        .oc-score { margin-top: 8px; font-size: 0.95rem; color: #334155; }
+        .oc-score strong { color: #1e3a8a; font-size: 1.05rem; }
+        .oc-warns { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+        .oc-warn {
+            background: #fff7ed;
+            border: 1px solid #fed7aa;
+            color: #9a3412;
+            border-radius: 6px;
+            padding: 2px 8px;
+            font-size: 0.76rem;
+        }
+        .oc-grid {
+            display: flex;
+            gap: 18px;
+            margin-top: 12px;
+            flex-wrap: wrap;
+        }
+        .oc-block {
+            display: grid;
+            grid-template-columns: auto auto;
+            gap: 3px 6px;
+            align-items: center;
+        }
+        .oc-qnum { font-size: 0.7rem; color: #94a3b8; text-align: right; }
+        .oc-chip {
+            width: 30px;
+            height: 24px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            padding: 0;
+            background: #f1f5f9;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+        }
+        .oc-chip:hover { background: #e2e8f0; }
+        .oc-chip.ok { background: #ecfdf5; border-color: #6ee7b7; color: #047857; }
+        .oc-chip.bad { background: #fef2f2; border-color: #fca5a5; color: #b91c1c; }
+        .oc-chip.blank { background: #f8fafc; border-style: dashed; color: #94a3b8; }
+        .oc-chip.nokey { background: #f1f5f9; border-style: dashed; color: #64748b; }
+        .oc-chip.multi { box-shadow: 0 0 0 2px #f59e0b; }
+        .oc-chip.edited { border-style: dotted; border-width: 2px; }
+        .oc-tbl { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+        .oc-tbl th, .oc-tbl td {
+            border: 1px solid #e2e8f0;
+            padding: 7px 9px;
+            text-align: left;
+        }
+        .oc-tbl thead th { background: #f8fafc; color: #475569; }
+        .oc-tbl tfoot th { background: #f1f5f9; }
+        .oc-qs {
+            display: inline-block;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 3px 7px;
+            margin: 3px;
+            font-size: 0.76rem;
+            background: #f8fafc;
+        }
+        .oc-qs.good { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+        .oc-qs.mid { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+        .oc-qs.low { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+        footer {
+            text-align: center;
+            color: #94a3b8;
+            font-size: 0.8rem;
+            margin-top: 8px;
+        }
+        @media (max-width: 720px) {
+            .oc-thumb { flex: 0 0 130px; }
+            .oc-thumb img { width: 130px; height: 180px; }
+            .oc-noimg { width: 130px; }
+            .oc-body { min-width: 0; }
+        }
+    </style>
+</head>
+<body>
+    <header class="oc-banner">
+        <h1>IMSG I-14/3 OMR CHECK</h1>
+        <p>Board-style SSC-I OMR sheets (60 MCQs, 0.5 marks each = 30 total) &middot; Learn &middot; Practice &middot; Improve</p>
+        <span class="oc-local">Local tool - photos and keys never leave this computer</span>
+    </header>
+
+    <main>
+        <section id="ocKeyPanel">
+            <h2>1 &middot; Answer Key</h2>
+            <textarea id="ocKeyText" placeholder="1. C 2. C 3. C 4. D ...&#10;or paste a bare letter string: CDCDAB..."></textarea>
+            <div class="oc-row">
+                <button id="ocKeyApply">Apply Key</button>
+                <button id="ocKeyPdf" class="oc-sec">Import Key PDF</button>
+                <button id="ocKeySaved" class="oc-sec">Load from Saved Paper</button>
+                <span class="oc-marks"><label>Marks per MCQ <input id="ocMarks" type="number" min="0" step="0.1" value="0.5"></label></span>
+                <span id="ocKeyStatus" class="oc-status"></span>
+            </div>
+            <input type="file" id="ocKeyPdfFile" accept="application/pdf" style="display:none">
+            <div id="ocKeyChips" class="oc-keychips"></div>
+        </section>
+
+        <section id="ocUpload">
+            <h2>2 &middot; Upload Sheets</h2>
+            <div class="oc-filepick">
+                <input type="file" id="ocFiles" multiple accept="image/*,application/pdf">
+                <span>Photos (JPG/PNG) or a scanned PDF of filled OMR sheets - rolls are assigned in upload order and stay editable.</span>
+            </div>
+            <div class="oc-row"><span id="ocUploadStatus" class="oc-status"></span></div>
+        </section>
+
+        <section id="ocSheetsSection">
+            <h2>3 &middot; Scanned Sheets</h2>
+            <div class="oc-row">
+                <button id="ocClearSheets" class="oc-sec">Clear Scanned Pages</button>
+                <span id="ocSheetsStatus" class="oc-status"></span>
+            </div>
+            <div id="ocSheets"></div>
+        </section>
+
+        <section id="ocSummarySection">
+            <h2>4 &middot; Summary</h2>
+            <div class="oc-row">
+                <button id="ocCsv">Export CSV</button>
+                <button id="ocClear" class="oc-sec">Clear All</button>
+                <span id="ocSummaryStatus" class="oc-status"></span>
+            </div>
+            <div id="ocSummaryTable" style="margin-top:12px; overflow-x:auto;"></div>
+            <h3>Per-question accuracy (correct % of answered sheets)</h3>
+            <div id="ocQStats"></div>
+        </section>
+
+        <footer>
+            Static local page - no server, no uploads. Key, marks and sheet results are kept in this browser only.
+        </footer>
+    </main>
+
+    <div id="ocZoom" class="oc-zoom" hidden>
+        <img id="ocZoomImg" alt="Full sheet page">
+        <button id="ocZoomClose" class="oc-zoomclose" aria-label="Close enlarged view">&times;</button>
+    </div>
+
+    <script src="omrScanner.js"></script>
+    <script src="omr-check.js"></script>
+</body>
+</html>
