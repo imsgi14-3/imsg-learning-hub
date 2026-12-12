@@ -749,8 +749,8 @@ var UI = (function() {
             }
             $("teacherSubjectDisplay").textContent = tSubs.join(", ") || "N/A";
         }
-        var map = { classes: 0, students: 1, questionbank: 2, assignments: 3, analytics: 4, offlineexam: 5 };
-        var ids = ["teacherClassesTab", "teacherStudentsTab", "teacherQuestionBankTab", "teacherAssignmentsTab", "teacherAnalyticsTab", "teacherOfflineExamTab"];
+        var map = { classes: 0, students: 1, questionbank: 2, assignments: 3, analytics: 4, offlineexam: 5, omrcheck: 6 };
+        var ids = ["teacherClassesTab", "teacherStudentsTab", "teacherQuestionBankTab", "teacherAssignmentsTab", "teacherAnalyticsTab", "teacherOfflineExamTab", "teacherOmrCheckTab"];
         for (var i = 0; i < ids.length; i++) { var el = $(ids[i]); if (el) el.style.display = "none"; }
         activateTab("#teacherDashboard", map[tab]);
         if (tab === "classes") { $("teacherClassesTab").style.display = "block"; renderClasses(); }
@@ -773,6 +773,7 @@ var UI = (function() {
         else if (tab === "assignments") { $("teacherAssignmentsTab").style.display = "block"; renderAssignments(); }
         else if (tab === "analytics") { $("teacherAnalyticsTab").style.display = "block"; showClassCards(); }
         else if (tab === "offlineexam") { $("teacherOfflineExamTab").style.display = "block"; oeInit(); }
+        else if (tab === "omrcheck") { $("teacherOmrCheckTab").style.display = "block"; oeCheckInit(); }
     }
 
     var selectedAnalyticsClassId = null;
@@ -1911,11 +1912,19 @@ var UI = (function() {
     // ---------------------------------------------------------------
     var oeGenerated = [];
     var oeVersionsArr = [];   // [{ label: "A", questions: [...] }]
-    var oeScans = [];         // scanned OMR sheets: { key, fileName, dataURL, res, roll, versionLabel, answers, saved }
+    var oeScans = [];         // scanned OMR sheets: { key, fileName, dataURL, res, roll, versionLabel, answers, multis, saved }
     var oeScanSeq = 0;
     var oeVersionIdx = 0;
     var oeBound = false;
     var oeCurrentExamId = ""; // saved exam (exams store) the current paper/key came from
+    // OMR Check tab: the active answer key is session-only (re-enter or
+    // Load from Saved Paper after a reload) so a stale key can never grade
+    // sheets silently. Loading/generating a paper clears it: the paper's
+    // own key is authoritative from that moment.
+    var oeKey = [];           // "A".."D" or "" per question index
+    var oeKeyText = "";       // raw text the key was parsed from
+    var oeMarksPerQ = 0.5;    // marks per MCQ (0.5 -> 60 Qs = 30 marks)
+    var oeCheckBound = false; // OMR Check tab event listeners bound once
 
     function oeStatus(msg, ok) { ebSetStatus(msg, ok, "oe"); }
 
@@ -2045,6 +2054,7 @@ var UI = (function() {
         oeVersionIdx = 0;
         oeGenerated = exam.versions[0].questions || [];
         oeCurrentExamId = exam.id || "";
+        oeClearPastedKey();
         var t = $("oeTitle"), c = $("oeClass"), tm = $("oeTime"), mk = $("oeMarks");
         if (t && exam.title) t.value = exam.title;
         if (c && exam.className) c.value = exam.className;
@@ -2182,6 +2192,7 @@ var UI = (function() {
         oeVersionIdx = 0;
         oeGenerated = versions[0].questions;
         oeScanReset();
+        oeClearPastedKey();
         var saved = oeSaveExam(r.bp);
         oeRenderSaved();
         var labels = [];
@@ -2210,7 +2221,6 @@ var UI = (function() {
         var printBtn = $("oePrintBtn");
         var keyBtn = $("oeKeyBtn");
         var omrBtn = $("oeOmrBtn");
-        var scanPanel = $("oeScanPanel");
         if (!box) return;
         if (oeGenerated.length === 0) {
             box.style.display = "none";
@@ -2218,7 +2228,6 @@ var UI = (function() {
             if (printBtn) printBtn.style.display = "none";
             if (keyBtn) keyBtn.style.display = "none";
             if (omrBtn) omrBtn.style.display = "none";
-            if (scanPanel) scanPanel.style.display = "none";
             return;
         }
         var h = "";
@@ -2253,7 +2262,6 @@ var UI = (function() {
         if (printBtn) printBtn.style.display = "inline-block";
         if (keyBtn) keyBtn.style.display = "inline-block";
         if (omrBtn) omrBtn.style.display = "inline-block";
-        if (scanPanel) scanPanel.style.display = "block";
     }
 
     function oeMove(i, dir) {
@@ -2508,9 +2516,21 @@ var UI = (function() {
         return cls + "-";
     }
 
+    // Upload-order numbering: the (idx + 1)th sheet gets the next number,
+    // skipping any roll already handed out (a sheet uploaded after a
+    // removal can never collide with an existing roll).
     function oeRollForIndex(idx, cls) {
-        var n = (idx | 0) + 1;
-        return oeRollPrefix(cls) + (n < 10 ? "0" + n : String(n));
+        var prefix = oeRollPrefix(cls);
+        var used = {}, i;
+        for (i = 0; i < oeScans.length; i++) {
+            var r = String(oeScans[i].roll || "");
+            if (prefix && r.indexOf(prefix) === 0) r = r.slice(prefix.length);
+            var n = parseInt(r, 10);
+            if (n >= 1) used[n] = true;
+        }
+        var next = (idx | 0) + 1;
+        while (used[next]) next++;
+        return prefix + (next < 10 ? "0" + next : String(next));
     }
 
     function oeScanReset() {
@@ -2522,8 +2542,8 @@ var UI = (function() {
     function oeScanSelected() {
         var input = $("oeScanFiles");
         if (!input || !input.files || !input.files.length) return;
-        if (oeGenerated.length === 0) {
-            oeStatus("Generate a paper or load a saved one first.", false);
+        if (oeGenerated.length === 0 && !oeKeyHasAny()) {
+            oeCheckStatus("Paste an answer key or load/generate a paper first.", false);
             input.value = "";
             return;
         }
@@ -2570,7 +2590,7 @@ var UI = (function() {
     function oeScanQueue(files, idx) {
         if (idx >= files.length) {
             if (files.length > 0) {
-                oeStatus("Scanned " + files.length + " file" + (files.length === 1 ? "" : "s") +
+                oeCheckStatus("Scanned " + files.length + " file" + (files.length === 1 ? "" : "s") +
                     ". Rolls are assigned in upload order — verify each sheet, then Save" +
                     (oeScans.length > 1 ? " (or Save all)." : "."), true);
             }
@@ -2587,7 +2607,7 @@ var UI = (function() {
             oeScanProcess(e.target.result, f.name, next);
         };
         reader.onerror = function () {
-            oeStatus("Could not read " + f.name + ".", false);
+            oeCheckStatus("Could not read " + f.name + ".", false);
             next();
         };
         reader.readAsDataURL(f);
@@ -2598,14 +2618,14 @@ var UI = (function() {
     function oeScanPdf(file, done) {
         oeEnsurePdf(function (ok) {
             if (!ok) {
-                oeStatus("PDF support could not load (offline?). Upload photos (JPG/PNG) of the sheets instead — " +
+                oeCheckStatus("PDF support could not load (offline?). Upload photos (JPG/PNG) of the sheets instead — " +
                     file.name + " skipped.", false);
                 if (done) done();
                 return;
             }
             var reader = new FileReader();
             reader.onerror = function () {
-                oeStatus("Could not read " + file.name + ".", false);
+                oeCheckStatus("Could not read " + file.name + ".", false);
                 if (done) done();
             };
             reader.onload = function (e) {
@@ -2619,7 +2639,11 @@ var UI = (function() {
                         if (pageNo > pdf.numPages) { if (done) done(); return; }
                         pdf.getPage(pageNo).then(function (page) {
                             var base = page.getViewport({ scale: 1 });
-                            var scale = Math.min(1, 1600 / Math.max(base.width, base.height));
+                            // Render at ~1600px even when the page is smaller
+                            // (A4 is only 595x842pt at scale 1 = 72 DPI, far
+                            // too coarse for grid detection). Same rule as
+                            // the standalone checker's pdfToSheets.
+                            var scale = 1600 / Math.max(base.width, base.height);
                             var vp = page.getViewport({ scale: scale });
                             var cv = document.createElement("canvas");
                             cv.width = Math.max(1, Math.round(vp.width));
@@ -2627,11 +2651,15 @@ var UI = (function() {
                             var ctx = cv.getContext("2d");
                             ctx.fillStyle = "#fff";
                             ctx.fillRect(0, 0, cv.width, cv.height);
-                            page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+                            // "print" intent schedules render chunks with
+                            // timers instead of requestAnimationFrame: Chrome
+                            // suspends rAF while the tab is hidden, which
+                            // would freeze a multi-page scan mid-run.
+                            page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise.then(function () {
                                 oeScanProcess(cv.toDataURL("image/jpeg", 0.9), file.name + " p." + pageNo, nextPage);
                             }, function (err) {
                                 if (typeof console !== "undefined") console.error("oeScanPdf render:", err);
-                                oeStatus("Could not render page " + pageNo + " of " + file.name + ".", false);
+                                oeCheckStatus("Could not render page " + pageNo + " of " + file.name + ".", false);
                                 nextPage();
                             });
                         }, function (err) {
@@ -2642,12 +2670,22 @@ var UI = (function() {
                     nextPage();
                 }, function (err) {
                     if (typeof console !== "undefined") console.error("oeScanPdf open:", err);
-                    oeStatus("Could not open PDF " + file.name + " — try exporting it as photos instead.", false);
+                    oeCheckStatus("Could not open PDF " + file.name + " — try exporting it as photos instead.", false);
                     if (done) done();
                 });
             };
             reader.readAsArrayBuffer(file);
         });
+    }
+
+    // How many questions the uploaded sheets carry: the open paper's
+    // count when one is loaded, otherwise the highest question the pasted
+    // key covers (sheets printed earlier still scan after a reload).
+    function oeScanQCount() {
+        if (oeGenerated.length > 0) return oeGenerated.length;
+        var n = 0;
+        for (var i = 0; i < oeKey.length; i++) if (oeKey[i]) n = i + 1;
+        return n > 0 ? n : 60;
     }
 
     function oeScanProcess(dataURL, fileName, done) {
@@ -2666,10 +2704,25 @@ var UI = (function() {
                 var img = ctx.getImageData(0, 0, w, h);
                 var labels = [];
                 for (var i = 0; i < oeVersionsArr.length; i++) labels.push(oeVersionsArr[i].label);
-                var res = OMR.read(img, { qCount: oeGenerated.length, labels: labels });
+                var qCount = oeScanQCount();
+                var res = OMR.read(img, { qCount: qCount, labels: labels });
                 var answers = [];
-                for (i = 0; i < oeGenerated.length; i++) {
+                for (i = 0; i < qCount; i++) {
                     answers.push(res && res.answers && res.answers[i] !== undefined ? res.answers[i] : null);
+                }
+                // More than one bubble shaded on a question = multi-marked:
+                // graded zero even when the strongest bubble matches the
+                // key. Derived from the ratios the scanner already measured
+                // (OMR.read reports the threshold); a manual edit clears it.
+                var thr = res && res.threshold !== undefined ? res.threshold : 0.35;
+                var multis = [];
+                for (i = 0; i < qCount; i++) {
+                    var shaded = 0;
+                    var gr4 = res && res.ratios ? res.ratios[i] : null;
+                    if (gr4) {
+                        for (var qj = 0; qj < gr4.length; qj++) if (gr4[qj] >= thr) shaded++;
+                    }
+                    multis.push(shaded > 1);
                 }
                 var vLabel = (res && res.version) ? res.version
                     : (oeVersionsArr[oeVersionIdx] ? oeVersionsArr[oeVersionIdx].label : "A");
@@ -2683,18 +2736,19 @@ var UI = (function() {
                     roll: (res && res.rollString) ? res.rollString : oeRollForIndex(oeScans.length),
                     versionLabel: vLabel,
                     answers: answers,
+                    multis: multis,
                     saved: false,
                     attemptId: ""
                 });
                 oeScanRender();
             } catch (e) {
                 if (typeof console !== "undefined") console.error("oeScanProcess:", e);
-                oeStatus("Could not scan " + fileName + ".", false);
+                oeCheckStatus("Could not scan " + fileName + ".", false);
             }
             if (done) done();
         };
         im.onerror = function () {
-            oeStatus("Could not load image " + fileName + ".", false);
+            oeCheckStatus("Could not load image " + fileName + ".", false);
             if (done) done();
         };
         im.src = dataURL;
@@ -2720,7 +2774,7 @@ var UI = (function() {
     function oeScanClear() {
         oeScanReset();
         oeScanRender();
-        oeStatus("Cleared the scanned sheets from this screen. Results already saved are not affected.", true);
+        oeCheckStatus("Cleared the scanned sheets from this screen. Results already saved are not affected.", true);
     }
 
     function oeScanQuestionsFor(scan) {
@@ -2730,8 +2784,72 @@ var UI = (function() {
         return oeGenerated;
     }
 
+    // A sheet the scanner could not map onto the answer grid (the
+    // grid-not-found warning) is never graded: its empty answers must not
+    // drag averages, CSV totals or per-question accuracy down. This is
+    // the in-app equivalent of the standalone checker's
+    // unsupported-layout rule.
+    function oeScanUnreadable(scan) {
+        var res = scan && scan.res;
+        if (!res) return true;
+        if (res.ok === false) return true;
+        var w = res.warnings || [];
+        return w.indexOf("grid-not-found") >= 0 || w.indexOf("no-input") >= 0;
+    }
+
+    // The key a sheet is graded against: an explicitly pasted/imported
+    // key wins; otherwise the key is derived from the loaded paper's
+    // version questions, so the generate -> print -> scan flow still
+    // needs no key entry at all.
+    function oeKeyFor(scan) {
+        if (oeKeyHasAny()) return oeKey;
+        var qs = oeScanQuestionsFor(scan) || [];
+        var key = [], i;
+        for (i = 0; i < qs.length; i++) key.push(ExamEngine.normAnswerLetter(qs[i]));
+        return key;
+    }
+
+    // Grade one sheet. The result carries the ExamEngine.gradeDetected
+    // shape (score/total/percentage/questions) so save-to-results keeps
+    // working, plus the standalone checker's marks view (marks per MCQ).
+    // Partial keys grade only the keyed questions (nokey is excluded from
+    // every count); a multi-marked question scores zero. Rules live in
+    // OMRLab.gradeSheet - this only adapts them to the app's data.
     function oeScanGrade(scan) {
-        return ExamEngine.gradeDetected(oeScanQuestionsFor(scan), scan.answers);
+        var notGraded = {
+            graded: false, score: 0, total: 0, percentage: 0,
+            correct: 0, wrong: 0, blank: 0, keyed: 0,
+            marks: 0, marksTotal: 0, percent: 0, perQ: [], questions: []
+        };
+        if (oeScanUnreadable(scan)) return notGraded;
+        var key = oeKeyFor(scan);
+        var hasKey = false, k;
+        for (k = 0; k < key.length; k++) if (key[k]) { hasKey = true; break; }
+        if (!hasKey) return notGraded;
+        var g = OMRLab.gradeSheet(key, scan.answers, oeMarksPerQ, scan.multis);
+        var qs = oeScanQuestionsFor(scan) || [];
+        var out = [], i;
+        for (i = 0; i < g.perQ.length; i++) {
+            var st = g.perQ[i].status;
+            if (st === "nokey") continue;
+            var q = qs[i] || {};
+            out.push({
+                questionId: q.id || ("Q" + (i + 1)),
+                selectedAnswer: g.perQ[i].given,
+                correctAnswer: g.perQ[i].expected,
+                correct: st === "correct",
+                topic: q.topic || "General",
+                difficulty: ExamEngine.normDifficulty(q.difficulty) || "medium",
+                bloom: q.bloom || "knowledge"
+            });
+        }
+        return {
+            graded: true,
+            score: g.correct, total: g.keyed, percentage: g.percent,
+            correct: g.correct, wrong: g.wrong, blank: g.blank, keyed: g.keyed,
+            marks: g.marks, marksTotal: g.total, percent: g.percent,
+            perQ: g.perQ, questions: out
+        };
     }
 
     function oeScanRoll(key, value) {
@@ -2753,6 +2871,8 @@ var UI = (function() {
         var scan = oeScanByKey(key);
         if (!scan) return;
         scan.answers[qi] = scan.answers[qi] === letter ? null : letter;
+        // A hand-corrected answer is no longer a scanner multi-mark.
+        if (scan.multis) scan.multis[qi] = false;
         scan.saved = false;
         oeScanRender();
     }
@@ -2762,14 +2882,16 @@ var UI = (function() {
             .replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
     }
 
-    // Grade one scan against its version's key and persist it as an
-    // attempt. Shared by the per-sheet Save button and Save all.
+    // Grade one scan and persist it as an attempt. Shared by the
+    // per-sheet Save button and Save all.
     function oeScanPersist(scan) {
         var roll = String(scan.roll || "").replace(/^\s+|\s+$/g, "");
         if (!roll) return { ok: false, msg: "Enter the student Roll No. first." };
+        var grade = oeScanGrade(scan);
+        if (!grade.graded) {
+            return { ok: false, msg: "This sheet has no grade yet — paste an answer key (or load a paper) and make sure the layout was read." };
+        }
         var qs = oeScanQuestionsFor(scan);
-        if (!qs || qs.length === 0) return { ok: false, msg: "No questions to grade against." };
-        var grade = ExamEngine.gradeDetected(qs, scan.answers);
         var meta = oeReadMeta();
         var attempt = oeBuildOfflineAttempt(scan, qs, grade, meta, roll);
         var ok = false;
@@ -2788,7 +2910,7 @@ var UI = (function() {
         if (!scan) return;
         var r = oeScanPersist(scan);
         oeScanRender();
-        oeStatus(r.msg, r.ok);
+        oeCheckStatus(r.msg, r.ok);
     }
 
     // Batch save: every not-yet-saved sheet (rolls are auto-assigned, so
@@ -2803,10 +2925,10 @@ var UI = (function() {
         }
         oeScanRender();
         if (failed === 0) {
-            oeStatus("Saved " + saved + " result" + (saved === 1 ? "" : "s") +
+            oeCheckStatus("Saved " + saved + " result" + (saved === 1 ? "" : "s") +
                 (skipped ? " (" + skipped + " already saved)" : "") + ".", true);
         } else {
-            oeStatus("Saved " + saved + ", failed " + failed + " — check each sheet's Roll No., then try again.", false);
+            oeCheckStatus("Saved " + saved + ", failed " + failed + " — check each sheet's Roll No., then try again.", false);
         }
     }
 
@@ -2861,35 +2983,54 @@ var UI = (function() {
         for (var s = 0; s < oeScans.length; s++) h += oeScanCardHTML(oeScans[s]);
         list.innerHTML = h;
         oeScanSummaryRender();
+        oeQStatsRender();
     }
 
     // Batch marks table: one row per scanned sheet — the "gives marks of
     // each student" view. Recomputed live from the per-sheet grades.
+    // Unreadable sheets stay visible but ungraded, and are excluded from
+    // the average (same rule as the standalone checker).
     function oeScanSummaryRender() {
         var box = $("oeScanSummary");
         if (!box) return;
         if (!oeScans.length) { box.innerHTML = ""; return; }
-        var unsaved = 0;
+        var unsaved = 0, gradedCount = 0, sumPct = 0;
         var h = '<div class="oe-summary"><h5>Marks summary</h5>';
         h += '<div class="oe-summary-scroll"><table class="oe-summary-table">' +
-             '<thead><tr><th>#</th><th>Sheet</th><th>Roll No.</th><th>Ver.</th><th>Score</th><th>%</th><th>Status</th></tr></thead><tbody>';
+             '<thead><tr><th>#</th><th>Sheet</th><th>Roll No.</th><th>Ver.</th>' +
+             '<th>Correct</th><th>Wrong</th><th>Blank</th><th>Marks</th><th>%</th>' +
+             '<th>Status</th></tr></thead><tbody>';
         for (var i = 0; i < oeScans.length; i++) {
             var sc = oeScans[i];
             var grade = oeScanGrade(sc);
             if (!sc.saved) unsaved++;
+            if (grade.graded) { gradedCount++; sumPct += grade.percent; }
             h += "<tr>";
             h += "<td>" + (i + 1) + "</td>";
             h += "<td>" + oeEsc(sc.fileName) + "</td>";
             h += "<td>" + oeEsc(sc.roll || "—") + "</td>";
             h += "<td>" + oeEsc(sc.versionLabel || "?") + "</td>";
-            h += "<td>" + grade.score + "/" + grade.total + "</td>";
-            h += "<td>" + (grade.percentage !== undefined ? grade.percentage : 0) + "</td>";
+            if (grade.graded) {
+                h += "<td>" + grade.correct + "/" + grade.keyed + "</td>";
+                h += "<td>" + grade.wrong + "</td>";
+                h += "<td>" + grade.blank + "</td>";
+                h += "<td>" + grade.marks + "/" + grade.marksTotal + "</td>";
+                h += "<td>" + grade.percent + "</td>";
+            } else {
+                h += "<td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td>";
+            }
             h += "<td>" + (sc.saved
                 ? '<span class="oe-badge ok">saved</span>'
-                : '<span class="oe-badge">pending</span>') + "</td>";
+                : (grade.graded
+                    ? '<span class="oe-badge">pending</span>'
+                    : '<span class="oe-badge warn">not graded</span>')) + "</td>";
             h += "</tr>";
         }
-        h += "</tbody></table></div>";
+        var avg = gradedCount ? Math.round((sumPct / gradedCount) * 100) / 100 : 0;
+        var avgLabel = gradedCount === oeScans.length
+            ? "Average" : "Average (" + gradedCount + " graded)";
+        h += "</tbody><tfoot><tr><th colspan=\"8\">" + avgLabel + "</th><th>" +
+             avg + "%</th><th></th></tr></tfoot></table></div>";
         if (unsaved > 0) {
             h += '<div class="oe-summary-foot"><button type="button" class="action-btn" onclick="oeSaveAll()">' +
                  "&#128190; Save all (" + unsaved + " pending)</button>" +
@@ -2900,8 +3041,8 @@ var UI = (function() {
     }
 
     function oeScanCardHTML(scan) {
-        var qs = oeScanQuestionsFor(scan);
         var grade = oeScanGrade(scan);
+        var unreadable = oeScanUnreadable(scan);
         var labels = [];
         var i, L;
         for (i = 0; i < oeVersionsArr.length; i++) labels.push(oeVersionsArr[i].label);
@@ -2909,11 +3050,14 @@ var UI = (function() {
         var res = scan.res || {};
         var warn = res.warnings && res.warnings.length ? res.warnings.join(", ") : "";
         var h = '<div class="oe-scan' + (scan.saved ? " saved" : "") + '">';
-        h += '<div class="oe-scan-photo"><img src="' + scan.dataURL + '" alt=""></div>';
+        h += '<div class="oe-scan-photo"><img src="' + scan.dataURL +
+             '" alt="" title="Click to enlarge" onclick="oeZoomOpen(this.src)">' +
+             '<span class="oe-zoomhint">Click to enlarge</span></div>';
         h += '<div class="oe-scan-side">';
         h += '<div class="oe-scan-head"><strong>' + oeEsc(scan.fileName) + '</strong>';
         h += ' <button type="button" class="icon-btn" onclick="oeScanRemove(\'' + scan.key +
              '\')" title="Remove this sheet">&times;</button>';
+        if (unreadable) h += ' <span class="oe-badge warn">not graded</span>';
         if (res.confidence === "low") h += ' <span class="oe-badge warn">low confidence</span>';
         if (warn) h += ' <span class="oe-scan-warn">' + oeEsc(warn) + '</span>';
         if (scan.saved) h += ' <span class="oe-badge ok">saved</span>';
@@ -2928,29 +3072,366 @@ var UI = (function() {
         }
         h += '</select></label>';
         h += '</div>';
-        h += '<div class="oe-scan-grid">';
-        for (i = 0; i < scan.answers.length; i++) {
-            var correct = qs[i] ? ExamEngine.normAnswerLetter(qs[i]) : "";
-            h += '<div class="oe-aq"><span class="oe-aqn">' + (i + 1) + '</span>';
-            for (L = 0; L < 4; L++) {
-                var let_ = "ABCD".charAt(L);
-                var on = scan.answers[i] === let_;
-                var cls = "oe-ab" + (on ? " on" : "");
-                if (on && let_ === correct) cls += " good";
-                else if (on && correct) cls += " bad";
-                else if (!on && let_ === correct) cls += " hint";
-                h += '<button type="button" class="' + cls + '" onclick="oeScanAns(\'' +
-                     scan.key + '\',' + i + ',\'' + let_ + '\')">' + let_ + '</button>';
+        if (unreadable) {
+            h += '<div class="oe-scan-note">This page could not be read as an OMR sheet ' +
+                 '(unsupported layout). It is left out of the average, the CSV totals and ' +
+                 'the per-question accuracy &mdash; grade it by hand.</div>';
+        } else {
+            h += '<div class="oe-scan-grid">';
+            for (i = 0; i < scan.answers.length; i++) {
+                var expected = grade.perQ[i] ? grade.perQ[i].expected : "";
+                var multi = !!(scan.multis && scan.multis[i]);
+                h += '<div class="oe-aq"><span class="oe-aqn">' + (i + 1) + '</span>';
+                for (L = 0; L < 4; L++) {
+                    var let_ = "ABCD".charAt(L);
+                    var on = scan.answers[i] === let_;
+                    var cls = "oe-ab" + (on ? " on" : "");
+                    if (on && let_ === expected) cls += " good";
+                    else if (on && expected) cls += " bad";
+                    else if (!on && let_ === expected) cls += " hint";
+                    if (multi) cls += " multi";
+                    h += '<button type="button" class="' + cls + '"' +
+                         (multi ? ' title="More than one bubble marked: zero marks"' : '') +
+                         ' onclick="oeScanAns(\'' + scan.key + '\',' + i + ',\'' + let_ + '\')">' +
+                         let_ + '</button>';
+                }
+                h += '</div>';
             }
             h += '</div>';
+            if (grade.graded) {
+                h += '<div class="oe-scan-foot"><strong>Score: ' + grade.correct + '/' + grade.keyed +
+                     '</strong> &middot; ' + grade.percent + '% &middot; ' +
+                     grade.marks + '/' + grade.marksTotal + ' marks';
+                h += '<button type="button" class="action-btn" onclick="oeScanSave(\'' + scan.key + '\')">' +
+                     (scan.saved ? "Save again" : "Save result") + '</button>';
+                h += '</div>';
+            } else {
+                h += '<div class="oe-scan-foot"><span class="oe-scan-note">No answer key yet ' +
+                     '&mdash; paste a key or load a paper to grade this sheet.</span></div>';
+            }
         }
-        h += '</div>';
-        h += '<div class="oe-scan-foot"><strong>Score: ' + grade.score + ' / ' + grade.total + '</strong>';
-        h += '<button type="button" class="action-btn" onclick="oeScanSave(\'' + scan.key + '\')">' +
-             (scan.saved ? "Save again" : "Save result") + '</button>';
-        h += '</div>';
         h += '</div></div>';
         return h;
+    }
+
+    /* ---------------- OMR Check tab: key, stats, CSV, zoom --------------- */
+
+    function oeCheckStatus(msg, ok) { ebSetStatus(msg, ok, "oeCheck"); }
+
+    function oeKeyStatusSet(msg, ok) {
+        var el = $("oeKeyStatus");
+        if (!el) return;
+        el.textContent = msg;
+        el.className = "oe-keystatus " + (ok ? "ok" : "bad");
+    }
+
+    function oeKeyHasAny() {
+        for (var i = 0; i < oeKey.length; i++) if (oeKey[i]) return true;
+        return false;
+    }
+
+    // A loaded/generated paper is authoritative: drop any pasted key so a
+    // stale external key can never grade the paper's own sheets silently.
+    function oeClearPastedKey() {
+        oeKey = [];
+        oeKeyText = "";
+        var ta = $("oeKeyText");
+        if (ta) ta.value = "";
+        oeKeyChipsRender();
+    }
+
+    function oeKeyChipsRender() {
+        var el = $("oeKeyChips");
+        if (!el) return;
+        if (!oeKeyHasAny()) {
+            el.innerHTML = '<span class="oe-hint">No key applied yet.</span>';
+            return;
+        }
+        var h = [], q;
+        for (q = 0; q < OMRLab.QCOUNT; q++) {
+            h.push('<span class="oe-kchip' + (oeKey[q] ? "" : " empty") +
+                '" title="Q' + (q + 1) + '">' + (oeKey[q] || "-") + '</span>');
+        }
+        el.innerHTML = h.join("");
+    }
+
+    // Shared apply path: the paste box, the key PDF and the saved paper
+    // all land here so parsing/reporting stay in one place.
+    function oeApplyKeyText(text, source) {
+        var parsed = OMRLab.parseKey(text);
+        if (parsed.count === 0) {
+            oeKeyStatusSet("No answers found in " + source + ".", false);
+            return false;
+        }
+        oeKey = parsed.key;
+        oeKeyText = text;
+        var ta = $("oeKeyText");
+        if (ta) ta.value = text;
+        var msg = "Key applied: " + parsed.count + "/" + OMRLab.QCOUNT + " from " + source;
+        if (parsed.missing.length) {
+            msg += " (missing: " + parsed.missing.slice(0, 8).join(", ") +
+                (parsed.missing.length > 8 ? ", ..." : "") + ")";
+        }
+        oeKeyStatusSet(msg, parsed.count === OMRLab.QCOUNT);
+        oeKeyChipsRender();
+        oeScanRender();
+        return true;
+    }
+
+    function oeApplyKey() {
+        var ta = $("oeKeyText");
+        return oeApplyKeyText(ta ? ta.value : "", "the key box");
+    }
+
+    function oeKeyPdfPick() {
+        var input = $("oeKeyPdfFile");
+        if (input) input.click();
+    }
+
+    // Text layer of every page of a key PDF -> the shared apply path.
+    // Reuses the tab's own lazy pdf.js loader, so photos keep working
+    // when the CDN is unreachable.
+    function oeKeyFromPdf(file, cb) {
+        oeEnsurePdf(function (ok) {
+            if (!ok) { cb(new Error("PDF support could not load (offline?).")); return; }
+            var reader = new FileReader();
+            reader.onerror = function () { cb(new Error("Could not read " + file.name + ".")); };
+            reader.onload = function (e) {
+                var data = new Uint8Array(e.target.result);
+                pdfjsLib.getDocument({ data: data }).promise.then(function (pdf) {
+                    var texts = [], pageNo = 0;
+                    var nextPage = function () {
+                        pageNo++;
+                        if (pageNo > pdf.numPages) { cb(null, texts.join(" ")); return; }
+                        pdf.getPage(pageNo).then(function (page) {
+                            page.getTextContent().then(function (tc) {
+                                for (var i = 0; i < tc.items.length; i++) {
+                                    if (tc.items[i].str) texts.push(tc.items[i].str);
+                                }
+                                nextPage();
+                            }, function (err) { cb(err); });
+                        }, function (err) { cb(err); });
+                    };
+                    nextPage();
+                }, function (err) { cb(err); });
+            };
+            reader.readAsArrayBuffer(file);
+        });
+    }
+
+    function oeKeyPdfSelected() {
+        var input = $("oeKeyPdfFile");
+        var f = input && input.files && input.files[0];
+        if (input) input.value = "";
+        if (!f) return;
+        oeKeyStatusSet("Reading key PDF...", true);
+        oeKeyFromPdf(f, function (err, text) {
+            if (err) { oeKeyStatusSet(String(err.message || err), false); return; }
+            if (OMRLab.parseKey(text).count === 0) {
+                oeKeyStatusSet("No key text found in " + f.name +
+                    " (scanned image PDF?). Paste the key instead.", false);
+                return;
+            }
+            oeApplyKeyText(text, f.name);
+        });
+    }
+
+    // Key of the newest saved paper. Only the key lands here - the paper
+    // itself stays in the Offline Exam tab and scanned sheets are never
+    // touched, so loading a key can't wipe work in progress.
+    function oeKeyFromSaved() {
+        var best = null, i;
+        for (i = 0; i < (typeof exams !== "undefined" ? exams.length : 0); i++) {
+            var e = exams[i];
+            if (!e || !e.versions || !e.versions.length) continue;
+            if (!best || String(e.createdAt || "") > String(best.createdAt || "")) best = e;
+        }
+        if (!best) {
+            oeKeyStatusSet("No saved paper found - generate and save a paper first.", false);
+            return;
+        }
+        var qs = best.versions[0].questions || [];
+        var parts = [], n = 0, j;
+        for (j = 0; j < qs.length; j++) {
+            var letter = ExamEngine.normAnswerLetter(qs[j]);
+            if (letter) n++;
+            parts.push((j + 1) + ". " + (letter || "-"));
+            if ((j + 1) % 6 === 0) parts.push("\n");
+        }
+        if (n === 0) {
+            oeKeyStatusSet('Saved paper "' + (best.title || "Untitled") + '" has no answer key.', false);
+            return;
+        }
+        var text = parts.join(" ").replace(/\s+\n/g, "\n").replace(/\s+$/, "");
+        oeApplyKeyText(text, 'saved paper "' + (best.title || "Untitled") + '" (' + n + ")");
+    }
+
+    function oeMarksChanged() {
+        var input = $("oeMarksPerQ");
+        var v = input ? parseFloat(input.value) : NaN;
+        if (!isFinite(v) || v <= 0) v = 0.5;
+        oeMarksPerQ = v;
+        if (input) input.value = v;
+        oeScanRender();
+    }
+
+    // Per-question accuracy across graded sheets: correct % of the sheets
+    // that answered the question, one chip per question the sheets carry.
+    function oeQStatsRender() {
+        var box = $("oeQStats");
+        if (!box) return;
+        if (!oeScans.length) {
+            box.innerHTML = '<span class="oe-hint">No sheets yet.</span>';
+            return;
+        }
+        var graded = [], n = 0, i;
+        for (i = 0; i < oeScans.length; i++) {
+            var g = oeScanGrade(oeScans[i]);
+            if (g.graded) graded.push({ grade: g });
+            if (oeScans[i].answers.length > n) n = oeScans[i].answers.length;
+        }
+        if (!graded.length) {
+            box.innerHTML = '<span class="oe-hint">No graded sheets yet - apply an answer key.</span>';
+            return;
+        }
+        var stats = OMRLab.questionStats(graded);
+        var cells = [];
+        for (i = 0; i < n && i < stats.length; i++) {
+            var st = stats[i];
+            var band = st.accuracy >= 80 ? " good" : (st.accuracy >= 50 ? " mid" : " low");
+            cells.push('<span class="oe-qs' + band + '" title="Q' + st.q + ": " +
+                st.correct + " right, " + st.wrong + " wrong, " + st.blank +
+                ' blank">' + st.q + " " + st.accuracy + "%</span>");
+        }
+        box.innerHTML = cells.join("");
+    }
+
+    /* ------------------------------ csv --------------------------------- */
+
+    function oeCsvEsc(v) {
+        v = String(v === undefined || v === null ? "" : v);
+        if (v.indexOf("\"") >= 0 || v.indexOf(",") >= 0 ||
+            v.indexOf("\n") >= 0 || v.indexOf("\r") >= 0) {
+            return "\"" + v.replace(/"/g, "\"\"") + "\"";
+        }
+        return v;
+    }
+
+    // One UTF-8 BOM CSV: a summary block, then a per-question block.
+    // Unreadable sheets keep roll/file/warnings but empty numeric cells
+    // (never a fake 0) and are excluded from the per-question stats.
+    function oeBuildCsv() {
+        var lines = [], i, q;
+        lines.push("roll,file,correct,wrong,blank,marks,total,percent,warnings");
+        var graded = [];
+        for (i = 0; i < oeScans.length; i++) {
+            var s = oeScans[i];
+            var g = oeScanGrade(s);
+            var warn = (s.res && s.res.warnings ? s.res.warnings : []).slice();
+            if (!g.graded) {
+                if (oeScanUnreadable(s)) warn.unshift("not-graded");
+                lines.push([oeCsvEsc(s.roll), oeCsvEsc(s.fileName),
+                            "", "", "", "", "", "",
+                            oeCsvEsc(warn.join(";"))].join(","));
+                continue;
+            }
+            graded.push({ grade: g });
+            lines.push([oeCsvEsc(s.roll), oeCsvEsc(s.fileName), g.correct, g.wrong,
+                        g.blank, g.marks, g.marksTotal, g.percent,
+                        oeCsvEsc(warn.join(";"))].join(","));
+        }
+        lines.push("");
+        lines.push("question,correct,wrong,blank,accuracy%");
+        var stats = OMRLab.questionStats(graded);
+        var n = 0;
+        for (i = 0; i < oeScans.length; i++) {
+            if (oeScans[i].answers.length > n) n = oeScans[i].answers.length;
+        }
+        for (q = 0; q < stats.length && q < n; q++) {
+            lines.push([stats[q].q, stats[q].correct, stats[q].wrong, stats[q].blank,
+                        stats[q].accuracy].join(","));
+        }
+        return "\uFEFF" + lines.join("\r\n");
+    }
+
+    function oeExportCsv() {
+        if (!oeScans.length) {
+            oeCheckStatus("No sheets to export yet.", false);
+            return;
+        }
+        var text = oeBuildCsv();
+        var blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        var d = new Date();
+        var pad = function (n) { return n < 10 ? "0" + n : String(n); };
+        a.href = url;
+        a.download = "omr-check-" + d.getFullYear() + "-" + pad(d.getMonth() + 1) +
+            "-" + pad(d.getDate()) + ".csv";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        oeCheckStatus("CSV downloaded (summary + per-question).", true);
+    }
+
+    // Clear All: every sheet on this screen. Results already saved are
+    // never affected (same contract as the standalone checker).
+    function oeClearAll() {
+        if (!oeScans.length) {
+            oeCheckStatus("No sheets to clear.", false);
+            return;
+        }
+        if (!confirm("Remove all " + oeScans.length + " sheet results from this page?")) return;
+        oeScanReset();
+        oeScanRender();
+        oeCheckStatus("All sheets cleared. Results already saved are not affected.", true);
+    }
+
+    /* ----------------------------- zoom --------------------------------- */
+
+    // Full-page view of a sheet photo so a doubtful card can be checked
+    // against the original without leaving the tab.
+    function oeZoomOpen(src) {
+        var z = $("oeZoom"), im = $("oeZoomImg");
+        if (!z || !im || !src) return;
+        im.src = src;
+        z.hidden = false;
+    }
+
+    function oeZoomClose() {
+        var z = $("oeZoom");
+        if (z) z.hidden = true;
+    }
+
+    /* ----------------------------- init --------------------------------- */
+
+    function oeCheckInit() {
+        if (!oeCheckBound) {
+            oeCheckBound = true;
+            document.addEventListener("keydown", function (ev) {
+                if (ev && ev.keyCode === 27) oeZoomClose();
+            });
+        }
+        var mk = $("oeMarksPerQ");
+        if (mk) mk.value = oeMarksPerQ;
+        oeKeyChipsRender();
+        var cnt = 0, i;
+        for (i = 0; i < oeKey.length; i++) if (oeKey[i]) cnt++;
+        if (cnt > 0) {
+            oeKeyStatusSet("Key applied: " + cnt + "/" + OMRLab.QCOUNT + ".", cnt === OMRLab.QCOUNT);
+        } else {
+            var ta = $("oeKeyText");
+            if (ta && ta.value.replace(/\s+/g, "") !== "") {
+                oeKeyStatusSet("Key text not applied yet - click Apply Key.", false);
+            } else {
+                oeKeyStatusSet("Paste the answer key (1. C 2. C ... or CDCD...).", true);
+            }
+        }
+        oeScanRender();
+        if (!oeScans.length) {
+            oeCheckStatus("Paste the answer key, then upload photos or a PDF of the filled sheets.", true);
+        }
     }
 
 
@@ -5858,6 +6339,16 @@ var UI = (function() {
         oeSaveAll: oeSaveAll,
         oeScanRemove: oeScanRemove,
         oeScanClear: oeScanClear,
+        oeCheckInit: oeCheckInit,
+        oeApplyKey: oeApplyKey,
+        oeKeyPdfPick: oeKeyPdfPick,
+        oeKeyPdfSelected: oeKeyPdfSelected,
+        oeKeyFromSaved: oeKeyFromSaved,
+        oeMarksChanged: oeMarksChanged,
+        oeExportCsv: oeExportCsv,
+        oeClearAll: oeClearAll,
+        oeZoomOpen: oeZoomOpen,
+        oeZoomClose: oeZoomClose,
         oeLoadExam: oeLoadExam,
         oeStamp: oeStamp,
         oePaperCode: oePaperCode,

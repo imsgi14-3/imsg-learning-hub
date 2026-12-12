@@ -129,6 +129,15 @@ function oeScanSave(key) { UI.oeScanSave(key); }
 function oeSaveAll() { UI.oeSaveAll(); }
 function oeScanRemove(key) { UI.oeScanRemove(key); }
 function oeScanClear() { UI.oeScanClear(); }
+function oeApplyKey() { return UI.oeApplyKey(); }
+function oeKeyPdfPick() { UI.oeKeyPdfPick(); }
+function oeKeyPdfSelected() { UI.oeKeyPdfSelected(); }
+function oeKeyFromSaved() { UI.oeKeyFromSaved(); }
+function oeMarksChanged() { UI.oeMarksChanged(); }
+function oeExportCsv() { UI.oeExportCsv(); }
+function oeClearAll() { UI.oeClearAll(); }
+function oeZoomOpen(src) { UI.oeZoomOpen(src); }
+function oeZoomClose() { UI.oeZoomClose(); }
 function oeLoadExam(id) { UI.oeLoadExam(id); }
 function oeDeleteExam(id) { UI.oeDeleteExam(id); }
 function oeSwitchVersion(i) { UI.oeSwitchVersion(i); }

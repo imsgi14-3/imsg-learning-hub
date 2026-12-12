@@ -127,6 +127,7 @@
                 <button class="tab-btn" onclick="showTeacherTab('assignments')">&#128220; Assignments</button>
                 <button class="tab-btn" onclick="showTeacherTab('analytics')">&#128200; Class Analytics</button>
                 <button class="tab-btn" onclick="showTeacherTab('offlineexam')">&#128424; Offline Exam</button>
+                <button class="tab-btn" onclick="showTeacherTab('omrcheck')">&#9673; OMR Check</button>
             </div>
             <div id="teacherClassesTab" class="tab-content active">
                 <h3>&#127979; My Classes</h3>
@@ -290,17 +291,67 @@
                         <h4>&#128218; Saved Papers <span class="oe-hint">paper + answer key stored for grading</span></h4>
                         <div id="oeSavedList"></div>
                     </section>
+                </div>
+            </div>
 
-                    <section class="chart-section oe-panel" id="oeScanPanel" style="display:none;">
-                        <h4>&#9673; Scan &amp; Grade OMR Sheets</h4>
-                        <p class="oe-hint">Upload photos or a PDF of the filled sheets (one sheet per page, <strong>in roll order</strong>: 9B-01, 9B-02, &hellip;). Rolls are auto-assigned in that order &mdash; verify each sheet against its photo, correct if needed, then Save (or Save all). Marks appear in the summary table and are stored as student results.</p>
-                        <div class="oe-scan-controls">
-                            <input type="file" id="oeScanFiles" accept="image/*,application/pdf" multiple onchange="oeScanSelected()">
-                            <button type="button" class="action-btn secondary" onclick="oeScanClear()">Clear scanned sheets</button>
-                        </div>
-                        <div id="oeScanSummary"></div>
-                        <div id="oeScanList"></div>
-                    </section>
+            <div id="teacherOmrCheckTab" class="tab-content" style="display:none;">
+                <div class="oe-head">
+                    <div>
+                        <h3>&#9673; OMR Check &mdash; Scan &amp; Grade Sheets</h3>
+                        <p class="oe-sub">Paste or import the answer key, upload photos or a PDF of the filled OMR sheets printed by this app, verify each sheet, then Save results or Export CSV.</p>
+                    </div>
+                    <p id="oeCheckStatus" class="oe-status"></p>
+                </div>
+
+                <div class="oe-layout">
+                    <div class="oe-col">
+                        <section class="chart-section oe-panel">
+                            <h4>&#128220; Answer Key <span class="oe-hint">numbered (1. C 2. C ...) or bare (CDCD...)</span></h4>
+                            <textarea id="oeKeyText" class="oe-keytext" placeholder="1. C 2. C 3. C 4. D ...&#10;or paste a bare letter string: CDCDAB..."></textarea>
+                            <div class="oe-keyrow">
+                                <button type="button" class="action-btn" onclick="oeApplyKey()">Apply Key</button>
+                                <button type="button" class="action-btn secondary" onclick="oeKeyPdfPick()">&#128196; Import Key PDF</button>
+                                <button type="button" class="action-btn secondary" onclick="oeKeyFromSaved()">&#128218; Load from Saved Paper</button>
+                                <label class="oe-keymarks">Marks per MCQ <input type="number" id="oeMarksPerQ" min="0" step="0.1" value="0.5" onchange="oeMarksChanged()"></label>
+                            </div>
+                            <input type="file" id="oeKeyPdfFile" accept="application/pdf" style="display:none;" onchange="oeKeyPdfSelected()">
+                            <p id="oeKeyStatus" class="oe-keystatus"></p>
+                            <div id="oeKeyChips" class="oe-keychips"></div>
+                        </section>
+
+                        <section class="chart-section oe-panel">
+                            <h4>&#128247; Upload Sheets <span class="oe-hint">photos or scanned PDF</span></h4>
+                            <div class="oe-scan-controls">
+                                <input type="file" id="oeScanFiles" accept="image/*,application/pdf" multiple onchange="oeScanSelected()">
+                                <button type="button" class="action-btn secondary" onclick="oeScanClear()">Clear scanned sheets</button>
+                            </div>
+                            <p class="oe-hint">One sheet per page, <strong>in roll order</strong> (9B-01, 9B-02, &hellip;). Rolls are auto-assigned in that order &mdash; verify each sheet against its photo, correct if needed, then Save (or Save all).</p>
+                        </section>
+
+                        <section class="chart-section oe-panel">
+                            <h4>&#128202; Per-question accuracy <span class="oe-hint">correct % of answered sheets</span></h4>
+                            <div id="oeQStats" class="oe-qstats"></div>
+                        </section>
+                    </div>
+
+                    <div class="oe-col">
+                        <section class="chart-section oe-panel">
+                            <div class="oe-panel-head">
+                                <h4>&#9673; Scanned Sheets</h4>
+                                <div class="oe-tools">
+                                    <button type="button" class="action-btn secondary" onclick="oeExportCsv()">&#128202; Export CSV</button>
+                                    <button type="button" class="action-btn secondary" onclick="oeClearAll()">Clear All</button>
+                                </div>
+                            </div>
+                            <div id="oeScanSummary"></div>
+                            <div id="oeScanList"></div>
+                        </section>
+                    </div>
+                </div>
+
+                <div id="oeZoom" class="oe-zoom" hidden onclick="oeZoomClose()">
+                    <img id="oeZoomImg" alt="Full sheet page">
+                    <button type="button" class="oe-zoomclose" onclick="oeZoomClose()" aria-label="Close enlarged view">&times;</button>
                 </div>
             </div>
         </div>
@@ -882,6 +933,7 @@
     <script src="similarity.js"></script>
     <script src="examEngine.js"></script>
     <script src="omrScanner.js"></script>
+    <script src="omr-check.js"></script>
     <script src="ui.js"></script>
     <script src="quiz.js"></script>
     <script src="recommendations.js"></script>

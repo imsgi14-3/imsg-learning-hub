@@ -2192,12 +2192,18 @@ var OMRLab = (function () {
     };
 })();
 
+// Page wiring runs only on the standalone checker page (it owns the
+// #ocKeyText element). The Learning Hub loads this file as a library for
+// parseKey/gradeSheet/questionStats and must never trigger init here.
 if (typeof document !== "undefined") {
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", function () {
-            if (typeof OMRLab !== "undefined" && OMRLab.initPage) OMRLab.initPage();
-        });
-    } else if (typeof OMRLab !== "undefined" && OMRLab.initPage) {
+    var omrCheckTryInit = function () {
+        if (typeof OMRLab === "undefined" || !OMRLab.initPage) return;
+        if (!document.getElementById("ocKeyText")) return;
         OMRLab.initPage();
+    };
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", omrCheckTryInit);
+    } else {
+        omrCheckTryInit();
     }
 }
