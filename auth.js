@@ -16,6 +16,11 @@ var Auth = (function() {
         currentRole = null;
         currentUser = null;
         localStorage.removeItem("learningHub_user");
+        // Best-effort: drop the Firebase Auth session too, so a logged-out
+        // browser stops satisfying the Firestore security rules.
+        try {
+            if (typeof fbAuth !== "undefined" && fbAuth) fbAuth.signOut().catch(function() {});
+        } catch(e) {}
     }
 
     function restoreSession() {
@@ -29,7 +34,11 @@ var Auth = (function() {
         }
     }
 
-    function loginFirebaseAuth(email, password, onSuccess) {
+    // noCreate: sign-in only. The login page's retry path uses this so a
+    // mistyped or unknown ID can never mint a Firebase Auth account —
+    // accounts are created by provisionAccount (staff flows) or by the
+    // normal path below when a known local account has none yet.
+    function loginFirebaseAuth(email, password, onSuccess, noCreate) {
         if (typeof fbAuth === "undefined" || !fbAuth) { onSuccess(); return; }
         var strongPassword = password + "!Aa1";
         fbAuth.signInWithEmailAndPassword(email, password)
@@ -38,6 +47,7 @@ var Auth = (function() {
                 fbAuth.signInWithEmailAndPassword(email, strongPassword)
                     .then(function() { onSuccess(); })
                     .catch(function() {
+                        if (noCreate) { onSuccess(); return; }
                         fbAuth.createUserWithEmailAndPassword(email, strongPassword)
                             .then(function() {
                                 fbAuth.signOut().then(function() {
@@ -76,19 +86,81 @@ var Auth = (function() {
     // pullAccountForLogin) and re-run the login. Returns true when the retry
     // is in flight (caller should return), false when the caller should show
     // its normal not-found message.
-    function retryLoginWithFetch(scope, id, e, loginMsg) {
+    //
+    // The security rules only allow that document read for a signed-in
+    // session, so Firebase Auth runs first (sign-in only — never create).
+    // A denied read therefore means the typed password does not match the
+    // auth password; before the rules are deployed this path behaves exactly
+    // as it always did.
+    function retryLoginWithFetch(scope, id, e, loginMsg, password, notFoundMsg) {
         if (typeof pullAccountForLogin !== "function") return false;
-        if (!pullAccountForLogin(scope, id, function(status) {
-            if (status === "error") {
-                loginMsg.style.display = "block";
-                loginMsg.textContent = "Could not reach the server. Please try again.";
-                return;
-            }
-            handleLogin(e);
-        })) return false;
+        var email = String(id).toLowerCase() + "@imsg.edu.pk";
         loginMsg.style.display = "block";
         loginMsg.textContent = "Checking account...";
+        loginFirebaseAuth(email, password, function() {
+            if (!pullAccountForLogin(scope, id, function(status) {
+                if (status === "denied") {
+                    loginMsg.style.display = "block";
+                    loginMsg.textContent = "Incorrect password.";
+                    return;
+                }
+                if (status === "error") {
+                    loginMsg.style.display = "block";
+                    loginMsg.textContent = "Could not reach the server. Please try again.";
+                    return;
+                }
+                if (status === "missing") {
+                    loginMsg.style.display = "block";
+                    loginMsg.textContent = notFoundMsg || "Account not found.";
+                    return;
+                }
+                handleLogin(e);
+            })) {
+                // Rate-limited before the fetch could start: same outcome
+                // as the caller's own not-found message.
+                loginMsg.style.display = "block";
+                loginMsg.textContent = notFoundMsg || "Account not found.";
+            }
+        }, true);
         return true;
+    }
+
+    // Creates the Firebase Auth account for a profile that has none yet.
+    // Runs on a throwaway named app instance so createUser — which signs
+    // its own instance in — never disturbs the signed-in staff session on
+    // the main instance (the bug the old student-add flow had), and
+    // Persistence.NONE keeps the new session off localStorage. Best-effort:
+    // the profile works without it and the login-time chain retries
+    // creation; an email that already exists is a silent no-op. onDone
+    // always fires so bulk imports can provision sequentially.
+    var provisionSeq = 0;
+    function provisionAccount(email, strongPassword, onDone) {
+        var finish = function() { if (typeof onDone === "function") onDone(); };
+        if (typeof firebase === "undefined" || !firebase.initializeApp ||
+            typeof firebaseConfig === "undefined" || !firebaseConfig ||
+            !email || !strongPassword) { finish(); return; }
+        var app = null;
+        try {
+            app = firebase.initializeApp(firebaseConfig, "provision-" + (++provisionSeq) + "-" + Date.now());
+            var auth = app.auth();
+            var clean = function() {
+                var remove = function() { try { if (app) app.delete(); } catch(e2) {} finish(); };
+                try { auth.signOut().then(remove, remove); } catch(e1) { remove(); }
+            };
+            var create = function() {
+                try {
+                    auth.createUserWithEmailAndPassword(email, strongPassword).then(clean, clean);
+                } catch(e1) { clean(); }
+            };
+            if (auth.setPersistence && firebase.auth.Auth && firebase.auth.Auth.Persistence) {
+                try {
+                    auth.setPersistence(firebase.auth.Auth.Persistence.NONE).then(create, create);
+                } catch(e1) { create(); }
+            } else { create(); }
+        } catch(e) {
+            try { if (app) app.delete(); } catch(e2) {}
+            finish();
+        }
     }
 
     function handleLogin(e) {
@@ -115,7 +187,7 @@ var Auth = (function() {
                 if (studentAccounts[i].id === id) { found = studentAccounts[i]; break; }
             }
             if (!found) {
-                if (retryLoginWithFetch("students", id, e, loginMsg)) return;
+                if (retryLoginWithFetch("students", id, e, loginMsg, password, "Student ID not found. Contact admin to create your account.")) return;
                 loginMsg.style.display = "block";
                 loginMsg.textContent = "Student ID not found. Contact admin to create your account.";
                 return;
@@ -148,7 +220,7 @@ var Auth = (function() {
                 if (teachers[i].id === id) { teacher = teachers[i]; break; }
             }
             if (!teacher) {
-                if (retryLoginWithFetch("teachers", id, e, loginMsg)) return;
+                if (retryLoginWithFetch("teachers", id, e, loginMsg, password, "Teacher ID not found.")) return;
                 loginMsg.style.display = "block";
                 loginMsg.textContent = "Teacher ID not found.";
                 console.warn("Teacher not found:", id, "available:", teachers.map(function(t) { return t.id; }));
@@ -183,7 +255,7 @@ var Auth = (function() {
                 if (teachers[i].id === id) { teacher = teachers[i]; break; }
             }
             if (!teacher) {
-                if (retryLoginWithFetch("teachers", id, e, loginMsg)) return;
+                if (retryLoginWithFetch("teachers", id, e, loginMsg, password, "Teacher ID not found.")) return;
                 loginMsg.style.display = "block";
                 loginMsg.textContent = "Teacher ID not found.";
                 console.warn("ClassTeacher not found:", id, "available:", teachers.map(function(t) { return t.id; }));
@@ -219,11 +291,12 @@ var Auth = (function() {
                 if (studentAccounts[i].id === id) { childStudent = studentAccounts[i]; break; }
             }
             if (!childStudent) {
-                if (retryLoginWithFetch("students", id, e, loginMsg)) return;
+                if (retryLoginWithFetch("students", id, e, loginMsg, password, "Student account not found.")) return;
                 loginMsg.style.display = "block";
                 loginMsg.textContent = "Student account not found.";
                 return;
             }
+            if (childStudent.password !== password) { loginMsg.style.display = "block"; loginMsg.textContent = "Incorrect password."; return; }
             var email = id.toLowerCase() + "@imsg.edu.pk";
             var loginSuccess = function() {
                 currentUser = { id: "PARENT-" + id, name: "Parent of " + childStudent.name, role: "parent", subject: null, childId: id, classId: childStudent.classId };
@@ -279,6 +352,7 @@ var Auth = (function() {
         logout: logout,
         restoreSession: restoreSession,
         loginFirebaseAuth: loginFirebaseAuth,
+        provisionAccount: provisionAccount,
         handleLogin: handleLogin,
         handleLogout: handleLogout
     };

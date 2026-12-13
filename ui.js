@@ -5129,6 +5129,7 @@ var UI = (function() {
             var password = generateRandomPassword();
             teacherObj = { id: tid, name: name, classSubjects: classSubjects, subjects: allSubjects, subject: allSubjects[0] || "", classes: classIds, classId: classIds[0] || "", password: password, isSubjectTeacher: true, isClassTeacher: isClassTeacher, classTeacherOf: classTeacherOf, createdAt: Date.now() };
             teachers.push(teacherObj);
+            Auth.provisionAccount(tid.toLowerCase() + "@imsg.edu.pk", password + "!Aa1");
             alert("Teacher added!\n\nID: " + tid + "\nPassword: " + password + "\n\nShare these with the teacher.");
         }
         saveAll();
@@ -5301,7 +5302,7 @@ var UI = (function() {
             studentAccounts.push(newStudent);
             studentToSave = newStudent;
             var email = newId.toLowerCase() + "@imsg.edu.pk";
-            Auth.loginFirebaseAuth(email, newPass, function() {});
+            Auth.provisionAccount(email, newPass + "!Aa1");
             alert("Student created!\n\nID: " + newId + "\nPassword: " + newPass + "\n\nPlease share these credentials with the student.");
         }
         saveAll(); if (studentToSave) pushStudentToFirestore(studentToSave);
@@ -6195,6 +6196,16 @@ var UI = (function() {
         }
         saveAll();
         for (var j = 0; j < pendingStudentExcelData.length; j++) pushStudentToFirestore(pendingStudentExcelData[j]);
+        // Provision the Firebase Auth accounts one at a time so a large
+        // import does not burst the sign-up quota; failures are silent and
+        // the login-time chain still creates any account this misses.
+        var provList = pendingStudentExcelData;
+        var provIdx = 0;
+        (function provisionNext() {
+            if (provIdx >= provList.length) return;
+            var s = provList[provIdx++];
+            Auth.provisionAccount(s.id.toLowerCase() + "@imsg.edu.pk", s.password + "!Aa1", provisionNext);
+        })();
         pendingStudentExcelData = [];
         closeModal();
         refreshStudentLists();

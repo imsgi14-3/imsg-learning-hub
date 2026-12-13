@@ -1,0 +1,151 @@
+rules_version = '2';
+
+// IMSG Learning Hub — Firestore security rules (v1: auth + ownership).
+//
+// Identity model: the app signs into Firebase Auth with
+//   <account id>@imsg.edu.pk
+// so the auth email's local part IS the account id. Roles are derived
+// from the account's own document (teachers/ for staff, students/ for
+// students); the principal is the fixed admin-001 account. Accounts are
+// provisioned at creation/import time (Auth.provisionAccount) and at
+// first login, so the email identity always exists before it is trusted.
+//
+// v1 keeps reads coarse (signed-in only) to match the app's current
+// data pulls; per-role read scoping and moving passwords out of profile
+// documents are reserved for a later pass. Everything else is denied by
+// default — a collection missing here is not accessible at all.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email is string;
+    }
+
+    // Account id from the auth email; '+tag' suffixes are ignored so a
+    // tagged address still resolves to the same account.
+    function acct() {
+      return request.auth.token.email.split('@')[0].split('+')[0];
+    }
+
+    // Only plain ids may be used inside case-insensitive patterns below
+    // — an email local part with regex metacharacters must never widen a
+    // match to somebody else's document.
+    function acctSafe() {
+      return acct().matches('^[A-Za-z0-9_-]+$');
+    }
+
+    function isPrincipal() {
+      return signedIn() && acct() == 'admin-001';
+    }
+
+    function isTeacher() {
+      return signedIn() && (isPrincipal() ||
+        exists(/databases/$(database)/documents/teachers/$(acct())));
+    }
+
+    // Staff = any teacher account (subject or class) plus the principal.
+    function isStaff() {
+      return isTeacher();
+    }
+
+    // The signed-in account's own document. Account ids keep their case
+    // in the database ('9A-01') while the login flow lowercases them for
+    // the email, so compare case-insensitively.
+    function isSelf(id) {
+      return signedIn() && acctSafe() && id matches '(?i)^' + acct() + '$';
+    }
+
+    // Attempts belong to the student who took them (roll/account match),
+    // to the teacher whose session saved an offline result (ownerId from
+    // the OMR flow), or to the principal.
+    function ownsAttempt(data) {
+      return (data.studentId is string && isSelf(data.studentId)) ||
+        (data.ownerId is string && data.ownerId == acct()) ||
+        isPrincipal();
+    }
+
+    // ---- accounts -----------------------------------------------------
+
+    match /students/{sid} {
+      // A single account doc is readable by staff and by the account
+      // itself (login on a new device); bulk lists stay staff-only so
+      // passwords are never one query away for a regular session.
+      allow get: if signedIn() && (isStaff() || isSelf(sid));
+      allow list: if isStaff();
+      // Accounts are managed by staff (add/edit/reset/delete).
+      allow write: if isStaff();
+    }
+
+    match /teachers/{tid} {
+      allow get: if signedIn() && (isStaff() || isSelf(tid));
+      allow list: if isStaff();
+      // Only the principal creates, edits or removes teacher accounts.
+      allow write: if isPrincipal();
+    }
+
+    // ---- school structure ---------------------------------------------
+
+    match /classes/{cid} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+
+    match /attendance/{day} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+
+    // ---- question bank ------------------------------------------------
+
+    match /questions/{qid} {
+      allow read: if signedIn();
+      // Mirrors the app's qbWriteAllowed(): teacher accounts (and the
+      // principal) manage the bank; students never write to it.
+      allow write: if isTeacher();
+    }
+
+    // ---- assignments --------------------------------------------------
+
+    match /assignments/{aid} {
+      allow read: if signedIn();
+      allow create: if isTeacher() &&
+        (('createdBy' in request.resource.data &&
+          request.resource.data.createdBy == acct()) || isPrincipal());
+      // Records saved before owners existed (no createdBy) stay editable
+      // by any teacher, matching the app's assignmentOwnedByMe() rule.
+      allow update, delete: if isTeacher() &&
+        (!('createdBy' in resource.data) ||
+          resource.data.createdBy == acct() || isPrincipal());
+    }
+
+    // ---- offline exam papers ------------------------------------------
+
+    match /exams/{eid} {
+      allow read: if signedIn();
+      allow create: if isTeacher() &&
+        (('ownerId' in request.resource.data &&
+          request.resource.data.ownerId == acct()) || isPrincipal());
+      // Legacy papers without an owner stay open to teachers (same
+      // policy as oeExamVisible() in the app).
+      allow update, delete: if isTeacher() &&
+        (!('ownerId' in resource.data) || resource.data.ownerId == '' ||
+          resource.data.ownerId == acct() || isPrincipal());
+    }
+
+    // ---- results ------------------------------------------------------
+
+    match /attempts/{rid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && ownsAttempt(request.resource.data);
+      allow delete: if isPrincipal();
+    }
+
+    // ---- shared bookkeeping -------------------------------------------
+
+    match /meta/{mid} {
+      allow read: if signedIn();
+      // The deleted-ids ledger is only touched by staff delete flows.
+      allow write: if isStaff();
+    }
+  }
+}

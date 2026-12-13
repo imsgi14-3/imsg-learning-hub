@@ -469,7 +469,11 @@ function pullAccountForLogin(scope, id, callback) {
             try { localStorage.setItem(missKey, String(now)); } catch(e) {}
             callback("missing");
         }
-    }).catch(function() { callback("error"); });
+    }).catch(function(err) {
+        // A denied read under the security rules is not a network problem:
+        // the login retry maps it to "Incorrect password."
+        callback(err && err.code === "permission-denied" ? "denied" : "error");
+    });
     return true;
 }
 
