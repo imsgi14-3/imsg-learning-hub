@@ -24,7 +24,7 @@ service cloud.firestore {
     // Account id from the auth email; '+tag' suffixes are ignored so a
     // tagged address still resolves to the same account.
     function acct() {
-      return request.auth.token.email.split('@')[0].split('+')[0];
+      return request.auth.token.email.split('@')[0].split('[+]')[0];
     }
 
     // Only plain ids may be used inside case-insensitive patterns below
@@ -52,7 +52,7 @@ service cloud.firestore {
     // in the database ('9A-01') while the login flow lowercases them for
     // the email, so compare case-insensitively.
     function isSelf(id) {
-      return signedIn() && acctSafe() && id matches '(?i)^' + acct() + '$';
+      return signedIn() && acctSafe() && id.matches('(?i)^' + acct() + '$');
     }
 
     // Attempts belong to the student who took them (roll/account match),
