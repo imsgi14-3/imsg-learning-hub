@@ -1013,9 +1013,15 @@ function getAttemptsForTeacher(filters) {
         for (var j = 0; j < studentAccounts.length; j++) {
             if (studentAccounts[j].id === a.studentId) { student = studentAccounts[j]; break; }
         }
-        if (classId && (!student || student.classId !== classId)) continue;
+        // OMR offline results key studentId to a roll number, so the
+        // account lookup can miss them; when it does, fall back to the
+        // classId stamped on the attempt itself. Existing attempts with
+        // no student account carry an empty classId, so nothing changes
+        // for them.
+        if (classId && (student ? student.classId : a.classId) !== classId) continue;
         if (teacherClasses && teacherClasses.length > 0) {
-            if (!student || teacherClasses.indexOf(student.classId) === -1) continue;
+            var attemptClass = student ? student.classId : (a.classId || "");
+            if (teacherClasses.indexOf(attemptClass) === -1) continue;
         }
         if (subject) {
             var attemptSubject = a.subject || "";

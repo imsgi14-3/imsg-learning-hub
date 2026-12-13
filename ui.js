@@ -3066,6 +3066,27 @@ var UI = (function() {
         }
     }
 
+    // The paper's class field is free text ("9B", "CLASS-9B", "9 B"...).
+    // Resolve it to a real class id so offline results join that class's
+    // analytics; an unmatched label stays empty rather than guessing a
+    // class the sheet never belonged to.
+    function oeResolveClassId(label) {
+        var raw = String(label === undefined || label === null ? "" : label);
+        var norm = raw.toLowerCase().replace(/[\s_-]+/g, "");
+        if (!norm) return "";
+        var list = (typeof classes !== "undefined" && classes) ? classes : [];
+        for (var i = 0; i < list.length; i++) {
+            var c = list[i];
+            if (!c) continue;
+            var cid = String(c.id || "").toLowerCase().replace(/[\s_-]+/g, "");
+            var cname = String(c.name || "").toLowerCase().replace(/[\s_-]+/g, "");
+            var cgs = (String(c.grade === undefined || c.grade === null ? "" : c.grade) +
+                String(c.section || "")).toLowerCase().replace(/[\s_-]+/g, "");
+            if (norm === cid || norm === cname || (cgs && norm === cgs)) return c.id;
+        }
+        return "";
+    }
+
     function oeBuildOfflineAttempt(scan, qs, grade, meta, roll) {
         var now = new Date().toISOString();
         var subject = qs[0] && qs[0].subject ? qs[0].subject : "General";
@@ -3079,7 +3100,10 @@ var UI = (function() {
             startedAt: now,
             completedAt: now,
             studentId: roll,
-            classId: "",
+            classId: oeResolveClassId(meta.className),
+            // Results belong to the teacher whose session saved them —
+            // same rule as the saved paper itself (fix 1).
+            ownerId: (Auth.getUser() && Auth.getUser().id) || "",
             subject: subject,
             grade: gradeLevel,
             score: grade.score,
