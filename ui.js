@@ -2064,12 +2064,27 @@ var UI = (function() {
         return true;
     }
 
+    // Offline papers belong to the teacher who generated them: a subject
+    // or class teacher only ever sees her own in the list and cannot
+    // load, delete or borrow another teacher's key. Three cases stay
+    // open on purpose - papers saved before owners existed carry no
+    // ownerId (hiding them would strand work teachers already have), the
+    // principal is meant to see the whole school, and with no signed-in
+    // user (tests, direct file open) nothing is restricted.
+    function oeExamVisible(ex) {
+        var u = (typeof Auth !== "undefined" && Auth.getUser) ? Auth.getUser() : null;
+        if (!u || u.role === "principal") return true;
+        if (!ex || !ex.ownerId) return true;
+        return ex.ownerId === u.id;
+    }
+
     function oeLoadExam(id) {
         var ex = null, i;
         for (i = 0; i < (typeof exams !== "undefined" ? exams.length : 0); i++) {
             if (exams[i].id === id) { ex = exams[i]; break; }
         }
         if (!ex) { oeStatus("Saved paper not found — it may have been deleted.", false); return; }
+        if (!oeExamVisible(ex)) { oeStatus("That saved paper belongs to another teacher - you can only open your own.", false); return; }
         if (!oeApplyExam(ex)) { oeStatus("That saved paper has no versions to grade against.", false); return; }
         var labels = [];
         for (i = 0; i < oeVersionsArr.length; i++) labels.push(oeVersionsArr[i].label);
@@ -2109,7 +2124,9 @@ var UI = (function() {
         var box = $("oeSavedList");
         if (!box) return;
         var list = [];
-        for (var i = 0; i < (typeof exams !== "undefined" ? exams.length : 0); i++) list.push(exams[i]);
+        for (var i = 0; i < (typeof exams !== "undefined" ? exams.length : 0); i++) {
+            if (oeExamVisible(exams[i])) list.push(exams[i]);
+        }
         list.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
         if (!list.length) {
             box.innerHTML = '<p class="oe-hint">No saved papers yet. Every Generate stores its paper + key here automatically.</p>';
@@ -2149,6 +2166,11 @@ var UI = (function() {
             if (exams[i].id === id) { ex = exams[i]; break; }
         }
         if (!ex) { oeRenderSaved(); return; }
+        if (!oeExamVisible(ex)) {
+            oeRenderSaved();
+            oeStatus("That saved paper belongs to another teacher - only its owner or the principal can delete it.", false);
+            return;
+        }
         if (!confirm('Delete saved paper "' + (ex.title || id) + '"?\n\nResults already saved from it are NOT affected.')) return;
         if (typeof deleteExam === "function") deleteExam(id);
         if (oeCurrentExamId === id) oeCurrentExamId = "";
@@ -2172,7 +2194,8 @@ var UI = (function() {
                 total: bp ? bp.total : (oeGenerated.length || 0),
                 blueprint: bp || null,
                 versions: oeVersionsArr,
-                createdAt: Date.now()
+                createdAt: Date.now(),
+                ownerId: (Auth.getUser() && Auth.getUser().id) || ""
             };
             if (typeof saveExam === "function") { saveExam(exam); oeCurrentExamId = exam.id; return true; }
         } catch (e) { if (typeof console !== "undefined") console.error("oeSaveExam:", e); }
@@ -3244,6 +3267,7 @@ var UI = (function() {
         for (i = 0; i < (typeof exams !== "undefined" ? exams.length : 0); i++) {
             var e = exams[i];
             if (!e || !e.versions || !e.versions.length) continue;
+            if (!oeExamVisible(e)) continue;
             if (!best || String(e.createdAt || "") > String(best.createdAt || "")) best = e;
         }
         if (!best) {

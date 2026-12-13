@@ -1381,11 +1381,28 @@ var OMRLab = (function () {
 
     /* ------------------------ saved paper key ---------------------------- */
 
+    // A key may only come from a paper the signed-in teacher owns: the
+    // session lives in localStorage on this origin, papers saved before
+    // owners existed carry no ownerId and stay usable by everyone, and
+    // the principal sees the whole school. Without a session (this page
+    // opened directly, tests) nothing is restricted.
+    function examKeyAllowed(e) {
+        var raw = null;
+        try { raw = localStorage.getItem("learningHub_user"); } catch (err) { raw = null; }
+        var parsed = null;
+        if (raw) { try { parsed = JSON.parse(raw); } catch (err2) { parsed = null; } }
+        var me = parsed && parsed.user ? parsed.user : null;
+        if (!me || me.role === "principal") return true;
+        if (!e || !e.ownerId) return true;
+        return e.ownerId === me.id;
+    }
+
     function pickExamKey(exams) {
         var best = null, i;
         for (i = 0; i < exams.length; i++) {
             var e = exams[i];
             if (!e || !e.versions || !e.versions.length) continue;
+            if (!examKeyAllowed(e)) continue;
             if (!best || String(e.createdAt || "") > String(best.createdAt || "")) best = e;
         }
         if (!best) return null;
