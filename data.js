@@ -1003,6 +1003,7 @@ function getAttemptsForTeacher(filters) {
     var teacherClasses = filters.teacherClasses || null;
     var studentId = filters.studentId || null;
     var subject = filters.subject || null;
+    var subjects = filters.subjects || null;
     var result = [];
     for (var i = 0; i < allAttempts.length; i++) {
         var a = allAttempts[i];
@@ -1019,6 +1020,12 @@ function getAttemptsForTeacher(filters) {
         if (subject) {
             var attemptSubject = a.subject || "";
             if (attemptSubject !== subject) continue;
+        }
+        // A teacher usually teaches several subjects in a class, so the
+        // UI passes a list; single-subject callers above keep working.
+        if (subjects && subjects.length > 0) {
+            var attemptInSubjects = a.subject || "";
+            if (subjects.indexOf(attemptInSubjects) === -1) continue;
         }
         result.push(a);
     }

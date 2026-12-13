@@ -1052,7 +1052,56 @@ var UI = (function() {
         container.appendChild(recDiv);
     }
 
+    // Class analytics stay inside the teacher's own scope. The class is
+    // checked here and the subject list rides along on every filter via
+    // analyticsFilters, so no view can forget either. The principal sees
+    // the whole school, and a session without a signed-in user (tests,
+    // direct open) plus legacy teacher records with no classes listed are
+    // unrestricted rather than suddenly showing empty dashboards.
+    function analyticsClassAllowed(cid) {
+        var role = Auth.getRole();
+        var user = Auth.getUser();
+        if (!user || role === "principal") return true;
+        if (role !== "teacher" && role !== "classteacher") return true;
+        var mine = user.classes || (user.classId ? [user.classId] : []);
+        if (mine.length === 0) return true;
+        for (var i = 0; i < mine.length; i++) { if (mine[i] === cid) return true; }
+        return false;
+    }
+
+    // Single place that builds analytics query filters: always the class,
+    // plus the subjects the teacher actually teaches in that class (her
+    // per-class subject record first, else her general subject list).
+    // Empty subject records, the principal and signed-out sessions get no
+    // subject filter and see everything in the class.
+    function analyticsFilters(cid, extra) {
+        var f = { classId: cid };
+        var role = Auth.getRole();
+        var user = Auth.getUser();
+        if (user && (role === "teacher" || role === "classteacher")) {
+            var subs = [];
+            var cs = user.classSubjects;
+            if (cs && cs[cid] && cs[cid].length) subs = cs[cid];
+            else if (user.subjects && user.subjects.length) subs = user.subjects;
+            if (subs.length > 0) f.subjects = subs;
+        }
+        if (extra) { for (var k in extra) { f[k] = extra[k]; } }
+        return f;
+    }
+
     function loadClassAnalytics(cid) {
+        if (!analyticsClassAllowed(cid)) {
+            var denyCards = $("teacherClassCards");
+            var denyContent = $("classAnalyticsContent");
+            var denyBack = $("backToClassCards");
+            if (denyCards) denyCards.style.display = "none";
+            if (denyBack) denyBack.style.display = "inline-block";
+            if (denyContent) {
+                denyContent.style.display = "block";
+                denyContent.innerHTML = '<div class="chart-section"><p style="text-align:center;color:var(--text-mid);padding:20px;">You can only open analytics for classes you teach.</p></div>';
+            }
+            return;
+        }
         selectedAnalyticsClassId = cid;
         var cards = $("teacherClassCards");
         var content = $("classAnalyticsContent");
@@ -3463,7 +3512,7 @@ var UI = (function() {
         var c = $("classAnalyticsContent");
         if (!c) return;
         c.innerHTML = '<div class="chart-section"><p style="text-align:center;color:var(--text-mid);padding:20px;">Loading class analytics...</p></div>';
-        var data = TeacherAnalytics.getClassOverview({ classId: cid });
+        var data = TeacherAnalytics.getClassOverview(analyticsFilters(cid));
         var classStudents = [];
         for (var i = 0; i < studentAccounts.length; i++) {
             if (studentAccounts[i].classId === cid) classStudents.push(studentAccounts[i]);
@@ -3471,7 +3520,7 @@ var UI = (function() {
         var h = '';
 
         // Class-specific overview
-        var overview = TeacherAnalytics.getTeacherOverview({ classId: cid, teacherClasses: [cid] });
+        var overview = TeacherAnalytics.getTeacherOverview(analyticsFilters(cid, { teacherClasses: [cid] }));
         h += '<div class="chart-section" style="margin-bottom:20px;">';
         h += '<h4 style="margin-bottom:16px;font-size:16px;">&#128200; Class Overview</h4>';
         h += '<div class="overview-cards">';
@@ -3499,7 +3548,7 @@ var UI = (function() {
             c.innerHTML = h + '</div><div class="chart-section"><p style="color:var(--text-mid);text-align:center;padding:20px;">No quiz attempts for this class yet.</p></div>';
             return;
         }
-        var ca = getAttemptsForTeacher({ classId: cid });
+        var ca = getAttemptsForTeacher(analyticsFilters(cid));
         var modeCounts = {};
         for (var i = 0; i < ca.length; i++) {
             var m = ca[i].mode || "practice";
@@ -3518,7 +3567,7 @@ var UI = (function() {
             h += '<div style="background:var(--bg-tertiary,#e2e8f0);padding:8px 16px;border-radius:8px;font-size:13px;"><strong>' + modeCounts[m] + '</strong> ' + label + '</div>';
         }
         h += '</div></div>';
-        var dist = TeacherAnalytics.getClassPerformanceDistribution({ classId: cid });
+        var dist = TeacherAnalytics.getClassPerformanceDistribution(analyticsFilters(cid));
         h += renderClassPerformanceDistribution(dist);
         h += renderClassAverageContext(data, dist);
         try { h += renderAdvancedClassAnalytics(cid); } catch(e) {}
@@ -3535,16 +3584,16 @@ var UI = (function() {
         // Class-specific Teacher Insights
         renderClassTeacherInsights(c, cid);
 
-        var recs = TeacherAnalytics.getRecommendations({ classId: cid });
+        var recs = TeacherAnalytics.getRecommendations(analyticsFilters(cid));
         renderRecommendationsPanel(c, recs, "Recommendations for This Class");
 
-        var actionableInsights = TeacherAnalytics.getActionableInsights({ classId: cid, teacherClasses: [cid] });
+        var actionableInsights = TeacherAnalytics.getActionableInsights(analyticsFilters(cid, { teacherClasses: [cid] }));
         renderActionableInsightsPanel(c, actionableInsights, "Actionable Insights");
     }
 
     function renderClassTeacherInsights(container, cid) {
         if (!container) return;
-        var insights = TeacherAnalytics.getTeacherInsights({ teacherClasses: [cid] });
+        var insights = TeacherAnalytics.getTeacherInsights(analyticsFilters(cid, { teacherClasses: [cid] }));
         if (!insights || insights.length === 0) {
             var noInsightsDiv = document.createElement("div");
             noInsightsDiv.className = "insight-panel";
@@ -3890,7 +3939,7 @@ var UI = (function() {
     }
 
     function renderAdvancedClassAnalytics(cid) {
-        var advanced = TeacherAnalytics.getAdvancedClassAnalytics({ classId: cid });
+        var advanced = TeacherAnalytics.getAdvancedClassAnalytics(analyticsFilters(cid));
         if (!advanced || advanced.totalAttempts === 0) return '';
         var h = '';
 
@@ -4010,7 +4059,7 @@ var UI = (function() {
     }
 
     function renderClassAssessmentComparison(cid) {
-        var comparison = TeacherAnalytics.getAssessmentComparison({ classId: cid });
+        var comparison = TeacherAnalytics.getAssessmentComparison(analyticsFilters(cid));
         if (!comparison || comparison.length === 0) return '';
         var h = '<div class="chart-section"><h4>&#128202; Assessment Comparison</h4>';
         h += '<table class="history-table"><thead><tr><th>Assessment</th><th>Attempts</th><th>Avg Score</th><th>Accuracy</th></tr></thead><tbody>';
@@ -4029,7 +4078,7 @@ var UI = (function() {
     }
 
     function renderClassTopicMastery(cid) {
-        var topics = TeacherAnalytics.getTopicMastery({ classId: cid });
+        var topics = TeacherAnalytics.getTopicMastery(analyticsFilters(cid));
         if (!topics || topics.length === 0) {
             return '<div class="chart-section"><h4>&#128218; Topic Mastery</h4><p style="color:var(--text-mid);font-size:0.9rem;">No topic performance data available yet.</p></div>';
         }
@@ -4107,7 +4156,7 @@ var UI = (function() {
     }
 
     function renderClassDifficultQuestions(cid) {
-        var questions = TeacherAnalytics.getQuestionStatistics({ classId: cid });
+        var questions = TeacherAnalytics.getQuestionStatistics(analyticsFilters(cid));
         if (!questions || questions.length === 0) {
             return '<div class="chart-section"><h4>&#10067; Difficult Questions</h4><p style="color:var(--text-mid);font-size:0.9rem;">No question data available yet.</p></div>';
         }
@@ -4361,8 +4410,8 @@ var UI = (function() {
         progressContainer.innerHTML = '<div class="chart-section"><p style="text-align:center;color:var(--text-mid);padding:20px;">Loading student analytics...</p></div>';
         try {
             var studentName = getStudentName(studentId);
-            var perf = TeacherAnalytics.getStudentPerformance(studentId, { classId: classId });
-            var advanced = TeacherAnalytics.getAdvancedStudentAnalytics(studentId, { classId: classId });
+            var perf = TeacherAnalytics.getStudentPerformance(studentId, analyticsFilters(classId));
+            var advanced = TeacherAnalytics.getAdvancedStudentAnalytics(studentId, analyticsFilters(classId));
             var backBtn = '<div style="margin-bottom:16px;"><button class="action-btn" onclick="closeStudentProgress()">&#8592; Back to Students</button></div>';
             renderStudentPerformanceUI(progressContainer, perf, advanced, studentName, classId, backBtn);
             progressContainer.scrollIntoView({ behavior: "smooth" });
