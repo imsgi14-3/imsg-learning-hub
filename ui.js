@@ -1299,7 +1299,28 @@ var UI = (function() {
         $("modalOverlay").classList.add("active");
     }
 
+    // Question-bank writes (add, edit, delete, Excel import) stay inside
+    // the teacher's own subjects. The principal, signed-out sessions
+    // (tests, direct open) and teacher records without subjects keep
+    // full access, matching the read filter's "own subjects, else all"
+    // rule.
+    function qbWriteAllowed(subject) {
+        var role = Auth.getRole();
+        var user = Auth.getUser();
+        if (!user || role === "principal") return true;
+        if (role !== "teacher" && role !== "classteacher") return true;
+        var subs = user.subjects || [];
+        if (subs.length === 0) return true;
+        return subs.indexOf(subject) !== -1;
+    }
+
     function deleteQuestion(qid) {
+        var delQ = null;
+        for (var i = 0; i < questions.length; i++) { if (questions[i].id === qid) { delQ = questions[i]; break; } }
+        if (delQ && !qbWriteAllowed(delQ.subject)) {
+            alert("You can only delete questions from your own subjects.");
+            return;
+        }
         if (!confirm("Delete this question?")) return;
         questions = questions.filter(function(q) { return q.id !== qid; });
         saveAll(); deleteFromFirestore("questions", qid); renderQuestions();
@@ -1309,8 +1330,22 @@ var UI = (function() {
         e.preventDefault();
         var id = $("qmQuestionId").value;
         var d = { id: id || "Q-" + Date.now(), subject: $("qmSubject").value, grade: parseInt($("qmGrade").value), chapter: $("qmChapter").value, topic: $("qmTopic").value, type: "mcq", text: $("qmText").value, options: [$("qmOptionA").value, $("qmOptionB").value, $("qmOptionC").value, $("qmOptionD").value], answer: $("qmAnswer").value, explanation: $("qmExplanation").value, difficulty: $("qmDifficulty").value, media: $("qmMedia").value || null };
-        if (id) { for (var i = 0; i < questions.length; i++) { if (questions[i].id === id) { questions[i] = d; break; } } }
-        else questions.push(d);
+        if (!qbWriteAllowed(d.subject)) {
+            alert("You can only add or edit questions in your own subjects.");
+            return;
+        }
+        if (id) {
+            for (var i = 0; i < questions.length; i++) {
+                if (questions[i].id === id) {
+                    if (!qbWriteAllowed(questions[i].subject)) {
+                        alert("You can only edit questions from your own subjects.");
+                        return;
+                    }
+                    questions[i] = d;
+                    break;
+                }
+            }
+        } else questions.push(d);
         saveAll(); pushQuestionToFirestore(d); closeModal(); renderQuestions();
     }
 
@@ -1642,10 +1677,27 @@ var UI = (function() {
         c.innerHTML = h;
     }
 
+    // Assignments belong to the teacher who created them: only the
+    // owner (or the principal) may edit or delete. Records saved before
+    // owners existed carry no createdBy and stay open on purpose, so
+    // existing shared work is never stranded.
+    function assignmentOwnedByMe(a) {
+        var role = Auth.getRole();
+        var user = Auth.getUser();
+        if (!user || role === "principal") return true;
+        if (role !== "teacher" && role !== "classteacher") return true;
+        if (!a || !a.createdBy) return true;
+        return a.createdBy === user.id;
+    }
+
     function editAssignment(aid) {
         var a = null;
         for (var i = 0; i < assignments.length; i++) { if (assignments[i].id === aid) { a = assignments[i]; break; } }
         if (!a) return;
+        if (!assignmentOwnedByMe(a)) {
+            alert("That assignment belongs to the teacher who created it - you can only edit your own.");
+            return;
+        }
         $("amAssignmentId").value = a.id;
         $("amTitleInput").value = a.title;
         $("amSubject").value = a.subject;
@@ -1704,6 +1756,12 @@ var UI = (function() {
     }
 
     function deleteAssignment(aid) {
+        var delA = null;
+        for (var i = 0; i < assignments.length; i++) { if (assignments[i].id === aid) { delA = assignments[i]; break; } }
+        if (delA && !assignmentOwnedByMe(delA)) {
+            alert("That assignment belongs to the teacher who created it - you can only delete your own.");
+            return;
+        }
         if (!confirm("Delete this assignment?")) return;
         assignments = assignments.filter(function(a) { return a.id !== aid; });
         saveAll(); deleteFromFirestore("assignments", aid); renderAssignments();
@@ -1714,6 +1772,10 @@ var UI = (function() {
         var id = $("amAssignmentId").value;
         var existing = null;
         if (id) { for (var i = 0; i < assignments.length; i++) { if (assignments[i].id === id) { existing = assignments[i]; break; } } }
+        if (existing && !assignmentOwnedByMe(existing)) {
+            alert("That assignment belongs to the teacher who created it - you can only edit your own.");
+            return;
+        }
         function resolveByIds(ids) {
             var out = [];
             for (var i = 0; i < ids.length; i++) {
@@ -1747,7 +1809,7 @@ var UI = (function() {
         var timeLimit = 60;
         if (fromExam && ebPresetQuestions && ebPresetQuestions.length > 0) timeLimit = ebPresetTime;
         else if (existing && existing.timeLimit) timeLimit = existing.timeLimit;
-        var d = { id: id || "ASSIGN-" + Date.now(), title: $("amTitleInput").value, subject: $("amSubject").value, classId: $("amClass").value, dueDate: $("amDueDate").value, questions: sel, chapter: $("amChapter").value || null, topic: $("amTopic").value || null, count: sel.length, difficulty: bp.difficulty, cognitive: bp.cognitive, format: bp.format, mode: mode, timeLimit: timeLimit, createdBy: Auth.getUser() ? Auth.getUser().id : "unknown", createdAt: new Date().toISOString() };
+        var d = { id: id || "ASSIGN-" + Date.now(), title: $("amTitleInput").value, subject: $("amSubject").value, classId: $("amClass").value, dueDate: $("amDueDate").value, questions: sel, chapter: $("amChapter").value || null, topic: $("amTopic").value || null, count: sel.length, difficulty: bp.difficulty, cognitive: bp.cognitive, format: bp.format, mode: mode, timeLimit: timeLimit, createdBy: existing && existing.createdBy ? existing.createdBy : (Auth.getUser() ? Auth.getUser().id : "unknown"), createdAt: new Date().toISOString() };
         if (fromExam) d.fromExam = true;
         if (id) { for (var i = 0; i < assignments.length; i++) { if (assignments[i].id === id) { assignments[i] = d; break; } } }
         else assignments.push(d);
@@ -6006,6 +6068,13 @@ var UI = (function() {
 
     function confirmImport() {
         if (pendingImportData.length === 0) return;
+        for (var i = 0; i < pendingImportData.length; i++) {
+            if (!qbWriteAllowed(pendingImportData[i].subject)) {
+                alert("This file contains questions from subjects you do not teach (first mismatch: \"" +
+                      pendingImportData[i].subject + "\"). You can only import questions for your own subjects.");
+                return;
+            }
+        }
         for (var i = 0; i < pendingImportData.length; i++) {
             questions.push(pendingImportData[i]);
         }
