@@ -163,6 +163,75 @@ var Auth = (function() {
         }
     }
 
+    // Best-effort Firebase Auth password change for a credential reset.
+    // Same throwaway-instance approach as provisionAccount: it never
+    // disturbs the signed-in staff session on the main app instance, and
+    // Persistence.NONE keeps the temporary session off localStorage.
+    // The stored password is tried in both forms the login flow accepts
+    // (plain, then the "+!Aa1" strong form); a missing auth account is
+    // created under the new password so a reset can never leave an
+    // account nobody can sign into. onDone always fires with "updated",
+    // "created" or "failed". The caller writes the profile document
+    // either way, so a "failed" result must be shown to the user: that
+    // account still needs the console runbook (delete the user, then
+    // sign in once to recreate it under the new password).
+    var resetSeq = 0;
+    function updateAccountPassword(email, oldPassword, newPassword, onDone) {
+        var finish = function(status) { if (typeof onDone === "function") onDone(status); };
+        if (typeof firebase === "undefined" || !firebase.initializeApp ||
+            typeof firebaseConfig === "undefined" || !firebaseConfig ||
+            !email || !newPassword) { finish("failed"); return; }
+        var app = null;
+        try {
+            app = firebase.initializeApp(firebaseConfig, "reset-" + (++resetSeq) + "-" + Date.now());
+            var auth = app.auth();
+            var newStrong = newPassword + "!Aa1";
+            var clean = function(status) {
+                var done = function() {
+                    try { if (app) app.delete(); } catch(e2) {}
+                    finish(status);
+                };
+                try { auth.signOut().then(done, done); } catch(e2) { done(); }
+            };
+            var create = function() {
+                try {
+                    auth.createUserWithEmailAndPassword(email, newStrong).then(
+                        function() { clean("created"); },
+                        function() { clean("failed"); });
+                } catch(e1) { clean("failed"); }
+            };
+            // updatePassword is a firebase.User method in the compat SDK,
+            // not a firebase.auth.Auth one — it hangs off currentUser.
+            var change = function() {
+                if (!auth.currentUser) { clean("failed"); return; }
+                try {
+                    auth.currentUser.updatePassword(newStrong).then(
+                        function() { clean("updated"); },
+                        function() { clean("failed"); });
+                } catch(e1) { clean("failed"); }
+            };
+            var tryStrong = function() {
+                try {
+                    auth.signInWithEmailAndPassword(email, oldPassword + "!Aa1").then(change, create);
+                } catch(e1) { clean("failed"); }
+            };
+            var start = function() {
+                if (!oldPassword) { create(); return; }
+                try {
+                    auth.signInWithEmailAndPassword(email, oldPassword).then(change, tryStrong);
+                } catch(e1) { clean("failed"); }
+            };
+            if (auth.setPersistence && firebase.auth.Auth && firebase.auth.Auth.Persistence) {
+                try {
+                    auth.setPersistence(firebase.auth.Auth.Persistence.NONE).then(start, start);
+                } catch(e1) { start(); }
+            } else { start(); }
+        } catch(e) {
+            try { if (app) app.delete(); } catch(e2) {}
+            finish("failed");
+        }
+    }
+
     function handleLogin(e) {
         e.preventDefault();
         var role = document.getElementById("roleSelect").value;
@@ -353,6 +422,7 @@ var Auth = (function() {
         restoreSession: restoreSession,
         loginFirebaseAuth: loginFirebaseAuth,
         provisionAccount: provisionAccount,
+        updateAccountPassword: updateAccountPassword,
         handleLogin: handleLogin,
         handleLogout: handleLogout
     };

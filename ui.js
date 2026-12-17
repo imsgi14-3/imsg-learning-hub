@@ -4917,7 +4917,7 @@ var UI = (function() {
             }
             h += '<tr><td><strong>' + t.name + '</strong>';
             h += '<br><span style="font-size:11px;color:var(--text-muted);">ID: ' + t.id + ' &bull; Pass: ' + (t.password || "-") + '</span>';
-            h += '</td><td style="font-size:12px;">' + (csText.join("<br>") || "-") + '</td><td>' + roleLabel + '</td><td><button onclick="editTeacher(\'' + t.id + '\')" class="action-btn">Edit</button> <button onclick="deleteTeacher(\'' + t.id + '\')" class="action-btn danger">Delete</button></td></tr>';
+            h += '</td><td style="font-size:12px;">' + (csText.join("<br>") || "-") + '</td><td>' + roleLabel + '</td><td><button onclick="editTeacher(\'' + t.id + '\')" class="action-btn">Edit</button> <button onclick="resetTeacherPassword(\'' + t.id + '\')" class="action-btn danger">Reset Pass</button> <button onclick="deleteTeacher(\'' + t.id + '\')" class="action-btn danger">Delete</button></td></tr>';
         }
         c.innerHTML = h + '</tbody></table>';
     }
@@ -5145,13 +5145,47 @@ var UI = (function() {
         renderStudentTable("principalStudentsContent", studentAccounts, { showClass: true, showReset: true, filterId: "principalStudents" });
     }
 
+    // Password-reset authorization (role matrix): a student's password is
+    // resettable by the principal and by the class teacher of the
+    // student's class; a teacher's password by the principal only. The
+    // class list is derived exactly as login and the credential export
+    // derive it (classTeacherOf, falling back to classId) so the guard,
+    // the rendered buttons and the data scope cannot disagree.
+    function canResetStudentPassword(student) {
+        var user = Auth.getUser();
+        if (!user || !student) return false;
+        if (user.role === "principal") return true;
+        if (user.role !== "classteacher") return false;
+        var myClasses = (user.classTeacherOf && user.classTeacherOf.length) ? user.classTeacherOf
+            : (user.classId ? [user.classId] : []);
+        return myClasses.indexOf(student.classId) !== -1;
+    }
+
+    function canResetTeacherPassword() {
+        var user = Auth.getUser();
+        return !!user && user.role === "principal";
+    }
+
     function showStudentPassword(sid) {
+        var student = null;
         for (var i = 0; i < studentAccounts.length; i++) {
-            if (studentAccounts[i].id === sid) {
-                alert("Student: " + studentAccounts[i].name + "\nID: " + studentAccounts[i].id + "\nPassword: " + studentAccounts[i].password);
-                return;
-            }
+            if (studentAccounts[i].id === sid) { student = studentAccounts[i]; break; }
         }
+        if (!student) return;
+        if (!canResetStudentPassword(student)) { alert("You are not authorized to view this student's password."); return; }
+        alert("Student: " + student.name + "\nID: " + student.id + "\nPassword: " + student.password);
+    }
+
+    // One place reports every reset outcome: the profile write and the
+    // Firebase Auth password change are two separate operations, so the
+    // user must be told when only the first one succeeded.
+    function reportPasswordReset(status, detail) {
+        if (status === "updated" || status === "created") {
+            alert("Password reset!\n\n" + detail);
+            return;
+        }
+        alert("Password saved, but the Firebase Auth password could not be updated.\n\n" + detail +
+            "\n\nThat account cannot be signed into from a new device until it is fixed. In the Firebase console delete the user, then sign in once to recreate it under the new password.");
     }
 
     function resetStudentPassword(sid) {
@@ -5160,12 +5194,40 @@ var UI = (function() {
             if (studentAccounts[i].id === sid) { student = studentAccounts[i]; break; }
         }
         if (!student) return;
+        if (!canResetStudentPassword(student)) { alert("You are not authorized to reset this student's password."); return; }
+        var oldPass = student.password || "";
         var newPass = generateRandomPassword();
         if (!confirm("Reset password for " + student.name + " (" + sid + ")?\n\nNew password: " + newPass)) return;
         student.password = newPass;
         saveAll(); pushStudentToFirestore(student);
-        renderPrincipalStudents();
-        alert("Password reset!\n\nID: " + sid + "\nNew Password: " + newPass);
+        refreshStudentLists();
+        Auth.updateAccountPassword(sid.toLowerCase() + "@imsg.edu.pk", oldPass, newPass, function(status) {
+            reportPasswordReset(status, "ID: " + sid + "\nNew Password: " + newPass);
+        });
+    }
+
+    // Principal-only: teachers' passwords are not resettable by class or
+    // subject teachers. Persists the profile the same way saveTeacher does,
+    // then syncs the Firebase Auth password on a throwaway instance.
+    function resetTeacherPassword(tid) {
+        if (!canResetTeacherPassword()) { alert("Only the principal can reset teacher passwords."); return; }
+        var teacher = null;
+        for (var i = 0; i < teachers.length; i++) {
+            if (teachers[i].id === tid) { teacher = teachers[i]; break; }
+        }
+        if (!teacher) return;
+        var oldPass = teacher.password || "";
+        var newPass = generateRandomPassword();
+        if (!confirm("Reset password for " + teacher.name + " (" + tid + ")?\n\nNew password: " + newPass)) return;
+        teacher.password = newPass;
+        saveAll();
+        saveTeacherToFirestore(teacher, function(ok) {
+            if (!ok) alert("Warning: Password saved locally but cloud sync failed. Data may not appear on other devices.");
+        });
+        renderPrincipalTeachers();
+        Auth.updateAccountPassword(tid.toLowerCase() + "@imsg.edu.pk", oldPass, newPass, function(status) {
+            reportPasswordReset(status, "ID: " + tid + "\nNew Password: " + newPass);
+        });
     }
 
     function exportStudentCredentials() {
@@ -6568,6 +6630,9 @@ var UI = (function() {
         renderPrincipalStudents: renderPrincipalStudents,
         showStudentPassword: showStudentPassword,
         resetStudentPassword: resetStudentPassword,
+        resetTeacherPassword: resetTeacherPassword,
+        canResetStudentPassword: canResetStudentPassword,
+        canResetTeacherPassword: canResetTeacherPassword,
         exportStudentCredentials: exportStudentCredentials,
         doExportCredentials: doExportCredentials,
         oeCredentialExportRows: oeCredentialExportRows,

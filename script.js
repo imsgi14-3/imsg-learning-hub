@@ -160,6 +160,7 @@ function editStudentAccount(id) { UI.editStudentAccount(id); }
 function deleteStudentAccount(id) { UI.deleteStudentAccount(id); }
 function showStudentPassword(id) { UI.showStudentPassword(id); }
 function resetStudentPassword(id) { UI.resetStudentPassword(id); }
+function resetTeacherPassword(id) { UI.resetTeacherPassword(id); }
 function refreshStudentLists() { UI.refreshStudentLists(); }
 function showCreateClassModal() { UI.showCreateClassModal(); }
 function saveClass(e) { UI.saveClass(e); }
