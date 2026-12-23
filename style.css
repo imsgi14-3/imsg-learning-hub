@@ -2927,17 +2927,16 @@ footer {
 /* Legend kept in the top-right corner, but BELOW the 11mm corner
    marker (marker bottom = 41.6px, so top starts at 48px) - at 24px the
    "CORRECTLY FILLED" label ran under the black square. Absolutely
-   positioned, so the shift never moves the version row/grid below.
-   Its guide boxes sit below the version row's height, so omrScanner.js
-   filters version candidates by x (right of 0.8W) to keep them out. */
+   positioned, so the shift never moves the version row/tables below. */
 .omr-legend { position: absolute; top: 48px; right: 10px; text-align: center; }
 .omr-llabel { font-size: 9.5px; font-weight: 700; letter-spacing: 0.3px; margin-bottom: 2px; }
 .omr-lbox { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1.5px solid #111; margin-bottom: 3px; }
 .omr-lrow { display: flex; gap: 3px; justify-content: center; }
 .omr-lrow .omr-lbox { margin-bottom: 0; width: 28px; height: 28px; }
 .omr-wm { font-size: 15px; font-weight: 700; line-height: 1; }
-/* Version box: standalone centered row high in the header (bubble cy
-   must land inside the scanner's 0.12H-0.17H version window). */
+/* Version box: standalone centered row in the header, matching the
+   board sheet. The scanner reads answers only - these bubbles are for
+   the candidate and are never pre-filled. */
 .omr-verrow { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 6px 0; }
 .omr-verlabel { font-size: 14px; font-weight: 700; border: 1.5px solid #111; padding: 8px 12px; }
 .omr-vbubs { display: flex; gap: 5px; border: 1.5px solid #111; padding: 7px 8px; }
@@ -2948,22 +2947,19 @@ footer {
 .omr-rollrow { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .omr-rolllabel { font-size: 15px; font-weight: 700; line-height: 20px; }
 /* Five empty handwriting boxes for the roll number (no digit bubbles).
-   The row must stay BELOW the scanner's version window: a 5-cell band
-   would otherwise tie with a 5-label version box. The roll is never
-   scanner-read - it is entered manually after scanning. */
+   The roll is never scanner-read - it is entered manually after
+   scanning, in upload order. */
 .omr-rollboxes { display: flex; gap: 7px; }
 .omr-rbox { width: 26px; height: 26px; border: 1.5px solid #111; }
 .omr-instr { font-size: 12px; font-weight: 700; text-decoration: underline; text-align: center; margin: 8px 0 10px; }
 .omr-banner { font-size: 12px; font-weight: 800; text-align: center; border: 3px solid #111; padding: 6px 8px; margin: 10px auto 22px; letter-spacing: 0.4px; }
 .omr-grid { display: flex; justify-content: center; gap: 5px; }
 .omr-col { display: flex; flex-direction: column; flex-shrink: 0; gap: 4px; }
-/* Vertical padding 3px -> 5px plus a 4px row gap: row pitch grows
-   27.3px -> 36.7px CSS (49.1 -> 65.9 scanner-canonical px, still under
-   the 68px segment-split limit in omrScanner.js), so bubble rows print
+/* Vertical padding 3px -> 5px plus a 4px row gap: bubble rows print
    further apart - the 4px gap (not extra padding) puts the air between
-   the row boxes where it reads as line spacing. Header geometry
-   (version window, grid cut) is untouched because the grid only grows
-   downward into the empty space above the bottom markers. */
+   the row boxes where it reads as line spacing. The pitch it produces
+   must stay comfortably above the row-band gap in omr-check.js
+   (max(4, 0.8 x bubble diameter)) so two rows never cluster together. */
 .omr-cell { display: flex; align-items: center; gap: 3px; border: 1px dashed #555; padding: 5px 3px; }
 .omr-qn { width: 28px; text-align: right; font-size: 12px; font-weight: 700; }
 
@@ -2976,7 +2972,7 @@ footer {
     #printArea { display: block !important; }
     body { background: #fff; }
     .paper { font-size: 12.5px; }
-    /* Printable width is 180mm (@page margin 15mm); keep the A4 aspect
-       so the scanner's corner-square rectify scales both axes evenly. */
+    /* Printable width is 180mm (@page margin 15mm); the min-height
+       keeps one sheet on one A4 page whatever the header's height. */
     .omr-sheet { min-height: 255mm; }
 }

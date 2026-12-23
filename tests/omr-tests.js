@@ -48,6 +48,27 @@ function runOMRTests() {
             }
     }
 
+    // Grid ink for the fixture sheet below: pure noise for the corner and
+    // rectify tests, drawn column-major like the printed sheet. The
+    // scanner no longer owns a layout helper - OMRLab.scan validates the
+    // real PCBC lattice by counting its 60 cells - so the shape lives
+    // here with the fixture that needs it.
+    function fixtureBlocks(qCount) {
+        var N = qCount | 0;
+        var blocks = [];
+        if (N <= 0) return { blocks: blocks };
+        if (N <= 40) {
+            var cols = Math.min(5, Math.max(1, Math.ceil(N / 8)));
+            blocks.push({ start: 0, count: N, cols: cols, rows: Math.ceil(N / cols) });
+        } else {
+            var rest = N - 40;
+            var cols2 = Math.min(5, Math.max(1, rest));
+            blocks.push({ start: 0, count: 40, cols: 5, rows: 8 });
+            blocks.push({ start: 40, count: rest, cols: cols2, rows: Math.ceil(rest / cols2) });
+        }
+        return { blocks: blocks };
+    }
+
     function buildSheet(opts) {
         opts = opts || {};
         var W = 1240, H = 1754;
@@ -87,7 +108,7 @@ function runOMRTests() {
         for (i = 0; i < 24; i++) fillRect(buf, 260 + i * 30, 470, 14, 14, 70);
 
         var N = opts.qCount | 0;
-        var layout = OMR.gridLayout(N);
+        var layout = fixtureBlocks(N);
         var ans = opts.answers || [];
         for (var bi = 0; bi < layout.blocks.length; bi++) {
             var blk = layout.blocks[bi];
@@ -110,41 +131,6 @@ function runOMRTests() {
             }
         }
         return { data: buf.data, width: W, height: H };
-    }
-
-    function rotate(buf, deg) {
-        var rad = deg * Math.PI / 180;
-        var cos = Math.cos(rad), sin = Math.sin(rad);
-        var W = buf.width, H = buf.height;
-        var pts = [[0, 0], [W, 0], [W, H], [0, H]];
-        var minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9;
-        for (var p = 0; p < 4; p++) {
-            var rx = pts[p][0] * cos - pts[p][1] * sin;
-            var ry = pts[p][0] * sin + pts[p][1] * cos;
-            if (rx < minx) minx = rx;
-            if (rx > maxx) maxx = rx;
-            if (ry < miny) miny = ry;
-            if (ry > maxy) maxy = ry;
-        }
-        var W2 = Math.ceil(maxx - minx), H2 = Math.ceil(maxy - miny);
-        var out = makeBuf(W2, H2, 245);
-        var cxS = W / 2, cyS = H / 2, cxO = W2 / 2, cyO = H2 / 2;
-        for (var y2 = 0; y2 < H2; y2++) {
-            for (var x2 = 0; x2 < W2; x2++) {
-                var dx = x2 - cxO, dy = y2 - cyO;
-                var sx = (dx * cos + dy * sin) + cxS;
-                var sy = (-dx * sin + dy * cos) + cyS;
-                sx = Math.round(sx); sy = Math.round(sy);
-                if (sx >= 0 && sy >= 0 && sx < W && sy < H) {
-                    var gray = buf.data[(sy * W + sx) * 4];
-                    var o = (y2 * W2 + x2) * 4;
-                    out.data[o] = gray;
-                    out.data[o + 1] = gray;
-                    out.data[o + 2] = gray;
-                }
-            }
-        }
-        return out;
     }
 
     TestRunner.suite("OMR Scanner - primitives");
@@ -178,80 +164,75 @@ function runOMRTests() {
         TestRunner.assert(rect.data[877 * 1240 + 620] > 200, "sheet center stays white");
     }
 
-    TestRunner.suite("OMR Scanner - full read");
+    TestRunner.suite("OMR Sheet generator - PCBC structure");
 
-    var res = OMR.read(sheet, { qCount: 10, labels: ["A", "B", "C"] });
-    TestRunner.assertEqual(res.ok, true, "aligned sheet reads ok");
-    TestRunner.assertEqual(res.answers.join(""), "ACBDABCDAB", "all 10 answers detected in order");
-    TestRunner.assertEqual(res.rectified, true, "sheet was rectified via corners");
-    TestRunner.assertEqual(res.rollString, "", "roll is handwritten — scanner returns no auto-read roll");
-    TestRunner.assertEqual(res.versionIndex, 1, "shaded version bubble detected (B)");
-    TestRunner.assertEqual(res.version, "B", "version letter resolved via labels");
-    TestRunner.assertEqual(res.confidence, "high", "no warnings -> high confidence");
-    TestRunner.assertEqual(res.warnings.length, 0, "no warnings on clean aligned sheet");
-    TestRunner.assert(res.threshold > 0.3 && res.threshold < 0.9, "adaptive threshold sane (got " + res.threshold + ")");
-    TestRunner.assertEqual(res.ratios.length, 10, "one ratio row per question");
+    // The printed sheet is always the full 60-cell PCBC lattice, whatever
+    // the paper's length: OMRLab.scan validates a page by counting cells,
+    // so a short paper prints blank question numbers instead of dropping
+    // cells (a trimmed lattice comes back as unsupported-layout).
+    function qnTexts(grid) {
+        var out = [], cells = grid.querySelectorAll(".omr-cell"), i, qn;
+        for (i = 0; i < cells.length; i++) {
+            qn = cells[i].querySelector(".omr-qn");
+            out.push(qn ? qn.textContent : "");
+        }
+        return out;
+    }
 
-    var resRot = OMR.read(rotate(sheet, 4), { qCount: 10, labels: ["A", "B", "C"] });
-    TestRunner.assertEqual(resRot.ok, true, "rotated sheet reads ok");
-    TestRunner.assertEqual(resRot.answers.join(""), "ACBDABCDAB", "answers survive 4 degree rotation");
-    TestRunner.assertEqual(resRot.rollString, "", "no roll read on rotated sheet either");
-    TestRunner.assertEqual(resRot.versionIndex, 1, "version survives rotation");
+    var expU = [], expL = [], j, r;
+    for (j = 0; j < 5; j++) for (r = 0; r < 8; r++) expU.push(String(j * 8 + r + 1));
+    for (j = 0; j < 5; j++) for (r = 0; r < 4; r++) expL.push(String(40 + j * 4 + r + 1));
 
-    var resBlank = OMR.read(makeBuf(800, 1000, 240), { qCount: 10 });
-    TestRunner.assertEqual(resBlank.ok, false, "blank image not ok");
-    TestRunner.assertEqual(resBlank.answers.length, 0, "blank image yields no answers");
-    TestRunner.assert(resBlank.warnings.join(",").indexOf("grid-not-found") !== -1, "blank image warns grid-not-found");
+    var qs60 = [];
+    for (i = 0; i < 60; i++) qs60.push({ id: "q" + (i + 1) });
+    var gmeta = { title: "T & <X>", time: "60", marks: 30, versionLabels: ["A", "B"] };
+    var h60 = UI.oeBuildOMRHTML(gmeta, qs60);
+    var d60 = document.createElement("div");
+    d60.innerHTML = h60;
+    var grids = d60.querySelectorAll(".omr-grid");
+    TestRunner.assertEqual((h60.match(/class="omr-corner/g) || []).length, 4, "4 corner squares");
+    TestRunner.assertEqual((h60.match(/class="omr-banner/g) || []).length, 2, "one sequence banner per table");
+    TestRunner.assertEqual(grids.length, 2, "two answer tables (8-row + 4-row)");
+    TestRunner.assertEqual(d60.querySelectorAll(".omr-cell").length, 60, "60 cells printed");
+    TestRunner.assertEqual(grids[0].querySelectorAll(".omr-col").length, 5, "upper table: 5 groups");
+    TestRunner.assertEqual(grids[1].querySelectorAll(".omr-col").length, 5, "lower table: 5 groups");
+    TestRunner.assertEqual(grids[0].querySelectorAll(".omr-col")[0]
+        .querySelectorAll(".omr-cell").length, 8, "upper table: 8 rows");
+    TestRunner.assertEqual(grids[1].querySelectorAll(".omr-col")[0]
+        .querySelectorAll(".omr-cell").length, 4, "lower table: 4 rows");
+    TestRunner.assertEqual(qnTexts(grids[0]).join(","), expU.join(","),
+        "upper table numbers 1-40 block-major");
+    TestRunner.assertEqual(qnTexts(grids[1]).join(","), expL.join(","),
+        "lower table numbers 41-60 block-major");
+    TestRunner.assertEqual((h60.match(/omr-fill/g) || []).length, 1,
+        "only the legend example is pre-shaded");
+    TestRunner.assertEqual(d60.querySelector(".omr-vbubs")
+        .querySelectorAll(".omr-fill").length, 0, "version bubbles are never pre-filled");
+    TestRunner.assert(h60.indexOf("T &amp; &lt;X&gt;") !== -1, "title is HTML-escaped");
 
-    var resNoQ = OMR.read(sheet, { qCount: 0 });
-    TestRunner.assertEqual(resNoQ.ok, false, "qCount 0 rejected safely");
+    var qs30 = [];
+    for (i = 0; i < 30; i++) qs30.push({ id: "q" + (i + 1) });
+    var d30 = document.createElement("div");
+    d30.innerHTML = UI.oeBuildOMRHTML(gmeta, qs30);
+    var grids30 = d30.querySelectorAll(".omr-grid");
+    TestRunner.assertEqual(d30.querySelectorAll(".omr-cell").length, 60,
+        "30-question paper still prints 60 cells");
+    var up30 = qnTexts(grids30[0]), num30 = [];
+    for (i = 0; i < up30.length; i++) if (up30[i] !== "") num30.push(up30[i]);
+    TestRunner.assertEqual(num30.join(","), expU.slice(0, 30).join(","),
+        "questions 1-30 keep their numbers, 31-40 print blank");
+    var lo30 = qnTexts(grids30[1]), lowerBlank = true;
+    for (i = 0; i < lo30.length; i++) if (lo30[i] !== "") lowerBlank = false;
+    TestRunner.assertTrue(lowerBlank, "questions 41-60 print blank numbers");
 
-    var truth5 = ["B", "A", "D", "C", "B"];
-    var sheet5 = buildSheet({ qCount: 5, answers: truth5, roll: "1A07", versionIdx: 2, labels: ["A", "B", "C"] });
-    var res5 = OMR.read(sheet5, { qCount: 5, labels: ["A", "B", "C"] });
-    TestRunner.assertEqual(res5.ok, true, "odd count sheet reads ok");
-    TestRunner.assertEqual(res5.answers.join(""), "BADCB", "5 answers in order (single column)");
-    TestRunner.assertEqual(res5.rollString, "", "no roll read on odd sheet");
-
-    var labels5 = ["A", "B", "C", "D", "E"];
-    var sheetV = buildSheet({ qCount: 8, answers: ["A", "B", "C", "D", "A", "B", "C", "D"], versionIdx: 3, labels: labels5 });
-    var resV = OMR.read(sheetV, { qCount: 8, labels: labels5 });
-    TestRunner.assertEqual(resV.ok, true, "5-version sheet reads ok");
-    TestRunner.assertEqual(resV.versionIndex, 3, "version D detected among 5 labels");
-
-    TestRunner.suite("OMR Scanner - grid layout");
-    var lay10 = OMR.gridLayout(10);
-    TestRunner.assertEqual(lay10.blocks.length, 1, "10 questions -> single block");
-    TestRunner.assertEqual(lay10.blocks[0].cols, 2, "10 questions -> 2 columns");
-    TestRunner.assertEqual(lay10.blocks[0].rows, 5, "10 questions -> 5 rows");
-    var lay30 = OMR.gridLayout(30);
-    TestRunner.assertEqual(lay30.blocks[0].cols, 4, "30 questions -> 4 columns");
-    TestRunner.assertEqual(lay30.blocks[0].rows, 8, "30 questions -> 8 rows");
-    var lay40 = OMR.gridLayout(40);
-    TestRunner.assertEqual(lay40.blocks[0].cols, 5, "40 questions -> 5 columns");
-    TestRunner.assertEqual(lay40.blocks[0].rows, 8, "40 questions -> 8 rows");
-    var lay60 = OMR.gridLayout(60);
-    TestRunner.assertEqual(lay60.blocks.length, 2, "60 questions -> two blocks");
-    TestRunner.assertEqual(lay60.blocks[1].start, 40, "second block starts at question 41");
-    TestRunner.assertEqual(lay60.blocks[1].cols, 5, "second block columns");
-    TestRunner.assertEqual(lay60.blocks[1].rows, 4, "second block has 4 rows");
-    TestRunner.assertEqual(OMR.gridLayout(0).blocks.length, 0, "0 questions -> no blocks");
-
-    var truth30 = [];
-    for (i = 0; i < 30; i++) truth30.push("ABCD".charAt((i * 5) % 4));
-    var sheet30 = buildSheet({ qCount: 30, answers: truth30, versionIdx: 0, labels: ["A", "B"] });
-    var res30 = OMR.read(sheet30, { qCount: 30, labels: ["A", "B"] });
-    TestRunner.assertEqual(res30.ok, true, "30-question sheet reads ok");
-    TestRunner.assertEqual(res30.answers.join(""), truth30.join(""), "30 answers mapped column-major");
-    TestRunner.assertEqual(res30.warnings.length, 0, "partial last column (6 rows) produces no warning");
-
-    var truth60 = [];
-    for (i = 0; i < 60; i++) truth60.push("ABCD".charAt((i * 7) % 4));
-    var sheet60 = buildSheet({ qCount: 60, answers: truth60, versionIdx: 1, labels: ["A", "B"] });
-    var res60 = OMR.read(sheet60, { qCount: 60, labels: ["A", "B"] });
-    TestRunner.assertEqual(res60.ok, true, "60-question two-block sheet reads ok");
-    TestRunner.assertEqual(res60.answers.join(""), truth60.join(""), "60 answers across both blocks");
-    TestRunner.assertEqual(res60.warnings.length, 0, "two-block sheet produces no warnings");
+    var d0 = document.createElement("div");
+    d0.innerHTML = UI.oeBuildOMRHTML({}, []);
+    var emptyBlank = true;
+    var emptyQ = qnTexts(d0.querySelectorAll(".omr-grid")[0]);
+    for (i = 0; i < emptyQ.length; i++) if (emptyQ[i] !== "") emptyBlank = false;
+    TestRunner.assertEqual(d0.querySelectorAll(".omr-cell").length, 60,
+        "empty paper still prints the full lattice");
+    TestRunner.assertTrue(emptyBlank, "empty paper prints no question numbers");
 
     TestRunner.suite("OMR Scanner - grading");
     var gqs = [

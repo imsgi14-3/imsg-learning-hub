@@ -2561,22 +2561,51 @@ var UI = (function() {
         oePrintTo(oeBuildKeyHTML(meta, oeGenerated), "Answer Key - " + meta.title + (meta.version ? " - Version " + meta.version : ""));
     }
 
-    // Pure: OMR answer sheet in FBISE SSC-I format. Four black corner
-    // squares, a handwritten Roll No. row (five empty boxes — no digit
-    // bubbles), the MCQs version box high in the header (candidate shades
-    // its bubbles) and a dashed column-major answer grid. OMR.gridLayout
-    // drives both this markup and the photo scanner, so they always agree.
-    // Question numbers print at 12px so the scanner's size filter ignores
-    // them. Version bubbles are never pre-filled. Header geometry is locked
-    // to the scanner's thresholds in omrScanner.js (version window and
-    // header/grid cut), so row order matters: tobe -> version -> time ->
-    // roll boxes -> instruction -> banner -> grid.
+    // One PCBC answer table: `rows` rows of five question-number +
+    // A/B/C/D groups, numbered block-major so column j holds questions
+    // j*rows+1 .. (j+1)*rows - the arrangement the board sheet prints.
+    //
+    // Every table always draws all of its cells. A paper with fewer than
+    // sixty questions simply leaves the surplus numbers blank, because
+    // OMRLab.scan validates the sheet by counting cells: a short paper
+    // that dropped its trailing cells would print a lattice the scanner
+    // reports as unsupported-layout instead of reading it.
+    function oeOMRTable(count, start, rows) {
+        var h = '', j, r, n;
+        for (j = 0; j < 5; j++) {
+            h += '<div class="omr-col">';
+            for (r = 0; r < rows; r++) {
+                n = start + j * rows + r + 1;
+                h += '<div class="omr-cell"><span class="omr-qn">' +
+                     (n <= count ? n : '') + '</span>' +
+                     '<span class="omr-b">A</span><span class="omr-b">B</span>' +
+                     '<span class="omr-b">C</span><span class="omr-b">D</span></div>';
+            }
+            h += '</div>';
+        }
+        return h;
+    }
+
+    // Pure: OMR answer sheet in FBISE PCBC SSC-I format. Four black
+    // corner squares, a handwritten Roll No. row (five empty boxes — no
+    // digit bubbles), the MCQs version box high in the header (candidate
+    // shades its bubbles), then two dashed answer tables split by the
+    // sequence banner: questions 1-40 in eight rows, 41-60 in four.
+    //
+    // The geometry IS the contract with OMRLab.scan in omr-check.js:
+    // 5x8 + 5x4 groups of four bubbles = the 60 cells it validates, and
+    // the banner gap is what splits the two tables. Changing the row
+    // counts changes what the scanner reads.
+    //
+    // Question numbers print at 12px so the scanner's short-side size
+    // filter ignores them. Version bubbles are never pre-filled. Header
+    // rows keep the board sheet's order: tobe -> version -> time -> roll
+    // boxes -> instruction -> banner -> tables.
     function oeBuildOMRHTML(meta, qs) {
         meta = meta || {};
         qs = qs || [];
         var labels = meta.versionLabels;
         if (!labels || !labels.length) labels = ["A"];
-        var layout = (typeof OMR !== "undefined" && OMR.gridLayout) ? OMR.gridLayout(qs.length) : { blocks: [] };
         var h = '<div class="paper omr-sheet">';
         h += '<div class="omr-corner omr-tl"></div>';
         h += '<div class="omr-corner omr-tr"></div>';
@@ -2609,23 +2638,9 @@ var UI = (function() {
              '</span></div>';
         h += '<div class="omr-instr">FILL ONLY ONE BUBBLE FOR EACH CORRECT ANSWER. USE BLACK BALL POINT/MARKER</div>';
         h += '<div class="omr-banner">FOLLOW THE CORRECT SEQUENCE TO FILL-IN THE BUBLES</div>';
-        for (var bi = 0; bi < layout.blocks.length; bi++) {
-            if (bi > 0) h += '<div class="omr-banner">FOLLOW THE CORRECT SEQUENCE TO FILL-IN THE BUBLES</div>';
-            var blk = layout.blocks[bi];
-            h += '<div class="omr-grid">';
-            for (var j = 0; j < blk.cols; j++) {
-                h += '<div class="omr-col">';
-                for (var r = 0; r < blk.rows; r++) {
-                    var n = blk.start + j * blk.rows + r + 1;
-                    if (n > qs.length) break;
-                    h += '<div class="omr-cell"><span class="omr-qn">' + n + '</span>' +
-                         '<span class="omr-b">A</span><span class="omr-b">B</span>' +
-                         '<span class="omr-b">C</span><span class="omr-b">D</span></div>';
-                }
-                h += '</div>';
-            }
-            h += '</div>';
-        }
+        h += '<div class="omr-grid">' + oeOMRTable(qs.length, 0, 8) + '</div>';
+        h += '<div class="omr-banner">FOLLOW THE CORRECT SEQUENCE TO FILL-IN THE BUBLES</div>';
+        h += '<div class="omr-grid">' + oeOMRTable(qs.length, 40, 4) + '</div>';
         h += '</div>';
         return h;
     }
@@ -2836,28 +2851,29 @@ var UI = (function() {
                 var ctx = cv.getContext("2d");
                 ctx.drawImage(im, 0, 0, w, h);
                 var img = ctx.getImageData(0, 0, w, h);
-                var labels = [];
-                for (var i = 0; i < oeVersionsArr.length; i++) labels.push(oeVersionsArr[i].label);
                 var qCount = oeScanQCount();
-                var res = OMR.read(img, { qCount: qCount, labels: labels });
+                // One scanner for both sheet families: the board's PCBC
+                // SSC-I photos and the sheets this app prints. It validates
+                // the layout itself, so an unreadable page comes back with
+                // ok:false and a warning the cards below already display.
+                var res = OMRLab.scan(img, {});
                 var answers = [];
+                var i;
                 for (i = 0; i < qCount; i++) {
                     answers.push(res && res.answers && res.answers[i] !== undefined ? res.answers[i] : null);
                 }
                 // More than one bubble shaded on a question = multi-marked:
                 // graded zero even when the strongest bubble matches the
-                // key. Derived from the ratios the scanner already measured
-                // (OMR.read reports the threshold); a manual edit clears it.
-                var thr = res && res.threshold !== undefined ? res.threshold : 0.35;
+                // key. The scanner already flags these while it measures
+                // each cell; a manual edit clears it.
                 var multis = [];
                 for (i = 0; i < qCount; i++) {
-                    var shaded = 0;
-                    var gr4 = res && res.ratios ? res.ratios[i] : null;
-                    if (gr4) {
-                        for (var qj = 0; qj < gr4.length; qj++) if (gr4[qj] >= thr) shaded++;
-                    }
-                    multis.push(shaded > 1);
+                    multis.push(!!(res && res.multis && res.multis[i]));
                 }
+                // The scanner reads answers only. The version is the one
+                // printed for this batch and the handwritten roll boxes are
+                // assigned in upload order - both fall back exactly as
+                // before, should a scanner ever report them.
                 var vLabel = (res && res.version) ? res.version
                     : (oeVersionsArr[oeVersionIdx] ? oeVersionsArr[oeVersionIdx].label : "A");
                 oeScans.push({

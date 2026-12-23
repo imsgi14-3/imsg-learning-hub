@@ -694,19 +694,19 @@ function runExamEngineTests() {
     TestRunner.assert(omr.indexOf('class="omr-verrow"') < omr.indexOf('class="omr-timerow"') && omr.indexOf('class="omr-timerow"') < omr.indexOf('class="omr-rollrow"'), "standalone version row sits above the Time/Marks row, which sits above the roll boxes");
     TestRunner.assert(omr.indexOf("Question Booklet No.") === -1, "booklet number line removed");
     TestRunner.assert(omr.indexOf("MCQs PAPER VERSION") !== -1, "version label row present");
-    TestRunner.assertEqual((omr.match(/class="omr-b("| )/g) || []).length, 16, "1 legend + 3 version + 12 question bubbles");
+    TestRunner.assertEqual((omr.match(/class="omr-b("| )/g) || []).length, 244, "1 legend + 3 version + 60x4 question bubbles");
     TestRunner.assertEqual((omr.match(/omr-fill/g) || []).length, 1, "only the legend example is pre-shaded");
     TestRunner.assert(omr.indexOf('omr-b omr-fill">B') === -1, "version bubbles are never pre-filled");
-    TestRunner.assertEqual((omr.match(/class="omr-qn"/g) || []).length, 3, "one number label per question");
-    TestRunner.assertEqual((omr.match(/class="omr-cell"/g) || []).length, 3, "one grid cell per question");
+    TestRunner.assertEqual((omr.match(/class="omr-qn"/g) || []).length, 60, "one number label per cell (blank past the paper's length)");
+    TestRunner.assertEqual((omr.match(/class="omr-cell"/g) || []).length, 60, "always the full 60-cell lattice so OMRLab.scan can validate the sheet");
     TestRunner.assert(omr.indexOf("IMSG I-14/3") !== -1, "school header present");
     TestRunner.assert(omr.indexOf("FOLLOW THE CORRECT SEQUENCE") !== -1, "sequence banner present");
     TestRunner.assert(omr.indexOf("CUTTING LINE") === -1, "no cutting line printed");
 
     var omrEmpty = UI.oeBuildOMRHTML({}, []);
-    TestRunner.assertEqual((omrEmpty.match(/class="omr-b("| )/g) || []).length, 2, "empty sheet keeps only legend + 1 version bubble, no question bubbles");
+    TestRunner.assertEqual((omrEmpty.match(/class="omr-b("| )/g) || []).length, 242, "empty sheet keeps legend + 1 version bubble + the 240 unnumbered lattice bubbles");
     TestRunner.assertEqual((omrEmpty.match(/class="omr-rbox"/g) || []).length, 5, "empty sheet still prints 5 roll boxes");
-    TestRunner.assertEqual((omrEmpty.match(/class="omr-cell"/g) || []).length, 0, "no grid cells when no questions");
+    TestRunner.assertEqual((omrEmpty.match(/class="omr-cell"/g) || []).length, 60, "empty paper still prints the full lattice, every number blank");
 
     // ---- Saved papers (stored key) + upload-order roll assignment ----
     TestRunner.suite("Offline Exam - Saved Papers & Rolls");
